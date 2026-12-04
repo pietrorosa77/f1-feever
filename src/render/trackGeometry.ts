@@ -1,7 +1,9 @@
 import { TrackPoint, type Track } from '../game/track';
 
+/** The painted detail of the road (lines, kerbs, barriers) is this much bigger than for the small cars it was made for. */
+export const DETAIL = 1.7;
 /** Width of the barrier line that runs along both sides of the track. */
-export const BARRIER_WIDTH = 14;
+export const BARRIER_WIDTH = Math.round(14 * DETAIL);
 /**
  * The track is sampled every 20 units or so, far finer than the eye can tell on a line a few pixels wide, and what a
  * tile costs to paint follows the number of corners in its lines (every vertex of a stroke is tessellated). So the
@@ -19,10 +21,10 @@ const CHUNK_VERTICES = 12;
  * 20 wide), the drop shadow and a little to spare. A chunk's box is grown by `REACH`, and the box of a single segment by
  * `SEGMENT_REACH`, so a chunk or a segment is never skipped when some pixel of it is on a tile.
  */
-const REACH = 24;
-const SEGMENT_REACH = 22;
+const REACH = Math.ceil(24 * DETAIL);
+const SEGMENT_REACH = Math.ceil(22 * DETAIL);
 /** The painted curb is a line this wide. */
-const CURB_REACH = 8;
+const CURB_REACH = 8 * DETAIL;
 const CURB_THRESHOLD = 1 / 650;
 /** The start grid has this many cars. */
 const GRID_CARS = 22;
@@ -132,7 +134,7 @@ export class TrackGeometry {
       startBox.x1 = Math.max(startBox.x1, g.x);
       startBox.y1 = Math.max(startBox.y1, g.y);
     }
-    this.start = pad(startBox, 48);
+    this.start = pad(startBox, 110);
   }
 
   /** Distance from the centreline to the middle of the barrier line at sample i, on the left (1) or the right (-1). */
@@ -144,7 +146,7 @@ export class TrackGeometry {
 
   /** Distance from the centreline to the middle of the curb line. */
   curbDistance(i: number): number {
-    return this.track.hw[i % this.track.n]! - 6;
+    return this.track.hw[i % this.track.n]! - 6 * DETAIL;
   }
 
   /** The point at distance `d` to the left of the centreline at sample i (the right side for a negative `d`). */

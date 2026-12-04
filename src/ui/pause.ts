@@ -5,7 +5,7 @@ import { Menu } from './menu';
 import { addSteeringRow } from './steeringRow';
 import type { AppApi, Screen } from './types';
 
-export function createPauseScreen(app: AppApi, opts: { quick: boolean }): Screen {
+export function createPauseScreen(app: AppApi, opts: { quick: boolean; session?: boolean }): Screen {
   const menu = new Menu((k) => app.sfx(k));
   const list = h('div', { class: 'menu' });
 
@@ -23,7 +23,9 @@ export function createPauseScreen(app: AppApi, opts: { quick: boolean }): Screen
   };
 
   add('RESUME', () => app.resume());
-  add('RESTART RACE', () => app.restartRace());
+  // A qualifying session can be ended here: the rest of it is run at once, and the grid it makes is shown.
+  if (opts.session) add('END SESSION', () => app.endSession());
+  add(opts.session ? 'RESTART SESSION' : 'RESTART RACE', () => app.restartRace());
   // What a thumb has to say is how gently the steering bar is read.
   if (app.touchOn()) addSteeringRow(app, list, menu, { label: 'SENSITIVITY' });
 

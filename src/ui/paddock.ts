@@ -41,8 +41,15 @@ export function createPaddockScreen(app: AppApi): Screen {
     h('span', { class: `pill-tag${conditions.weather === 'rain' ? ' rain' : ''}` }, conditions.weather === 'rain' ? 'RAIN' : 'DRY'),
     h('span', { class: `pill-tag${conditions.night ? ' night' : ''}` }, conditions.night ? 'NIGHT' : 'DAY'),
     h('span', { class: 'pill-tag' }, `${info.settings.laps} ${info.settings.laps === 1 ? 'LAP' : 'LAPS'}`),
+    h('span', { class: 'pill-tag' }, info.settings.qualifying === 'full' ? 'QUALIFYING 5 MIN' : 'GRID BY PACE'),
   );
-  const advice = h('p', { class: 'setup-tip' }, conditions.weather === 'rain' ? 'The road is wet: WET tyres are the only ones that grip.' : 'A dry road: SOFT grips most, HARD lasts longest.');
+  const advice = h(
+    'p',
+    { class: 'setup-tip' },
+    (conditions.weather === 'rain' ? 'The road is wet: WET tyres are the only ones that grip.' : 'A dry road: SOFT grips most, HARD lasts longest.') +
+      (info.settings.laps >= 2 ? ' A pit stop for tyres is compulsory.' : '') +
+      (info.settings.qualifying === 'full' ? ' Qualifying comes first: the grid is made from the lap times.' : ''),
+  );
 
   const tyreSel: Selector = selector(
     'START TYRES',
@@ -101,7 +108,7 @@ export function createPaddockScreen(app: AppApi): Screen {
   menu.select(1, false);
   menu.add({ el: wingSel.el, ...arrows(wingSel) });
   menu.add({ el: springSel.el, ...arrows(springSel) });
-  const startBtn = h('button', { class: 'btn big primary', type: 'button' }, 'START RACE');
+  const startBtn = h('button', { class: 'btn big primary', type: 'button' }, info.settings.qualifying === 'full' ? 'GO TO QUALIFYING' : 'START RACE');
   const backBtn = h('button', { class: 'btn', type: 'button' }, 'QUIT TO MENU');
   menu.add({
     el: startBtn,

@@ -63,11 +63,11 @@ export function drawRoundel(ctx: CanvasRenderingContext2D, number: number, cx: n
   ctx.arc(cx, cy, r, 0, TAU);
   ctx.fill();
   ctx.strokeStyle = 'rgba(0,0,0,0.5)';
-  ctx.lineWidth = 0.4;
+  ctx.lineWidth = r * 0.04;
   ctx.stroke();
   ctx.fillStyle = '#15151a';
   ctx.font = `bold ${r * (number > 9 ? 1.25 : 1.5)}px "Segoe UI", Arial, sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(String(number), cx, cy + 0.3);
+  ctx.fillText(String(number), cx, cy + r * 0.04);
 }

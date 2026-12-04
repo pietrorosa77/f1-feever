@@ -17,6 +17,8 @@ export interface RaceSettings {
   /** `auto` runs the race as the real one is run (the night races at night, the weather as the circuit's weather goes). */
   time: 'auto' | 'day' | 'night';
   weather: 'auto' | 'dry' | 'rain';
+  /** `full`: a qualifying session sets the grid (the player goes out and sets a lap); `skip`: the grid is made from the pace of the cars. */
+  qualifying: 'full' | 'skip';
 }
 
 export const DEFAULT_RACE: RaceSettings = {
@@ -24,13 +26,15 @@ export const DEFAULT_RACE: RaceSettings = {
   setup: { ...DEFAULT_SETUP },
   laps: 3,
   difficulty: 'sport',
-  width: 'wide',
+  width: 'normal',
   time: 'auto',
   weather: 'auto',
+  qualifying: 'full',
 };
 
 export const TIME_CHOICES = ['auto', 'day', 'night'] as const;
 export const WEATHER_CHOICES = ['auto', 'dry', 'rain'] as const;
+export const QUALIFYING_CHOICES = ['full', 'skip'] as const;
 
 /** A race settings value read from something saved (or typed), made safe: each field that is not one of the choices is the usual one. */
 export function cleanRace(value: unknown): RaceSettings {
@@ -46,6 +50,7 @@ export function cleanRace(value: unknown): RaceSettings {
     width: v.width !== undefined && TRACK_WIDTH_ORDER.includes(v.width) ? v.width : DEFAULT_RACE.width,
     time: v.time === 'day' || v.time === 'night' || v.time === 'auto' ? v.time : 'auto',
     weather: v.weather === 'dry' || v.weather === 'rain' || v.weather === 'auto' ? v.weather : 'auto',
+    qualifying: v.qualifying === 'skip' || v.qualifying === 'full' ? v.qualifying : DEFAULT_RACE.qualifying,
   };
 }
 
@@ -85,23 +90,49 @@ export interface RaceOptions {
   /** Computer drivers only, for the race behind the menus. */
   attract?: boolean;
   assist?: boolean;
+  /** The grid of the race, from pole to the back, as a qualifying session left it (otherwise the grid is made from the pace of the cars). */
+  grid?: readonly number[];
+  /** Whether oil is left on the road now and then (on unless this says otherwise). */
+  spills?: boolean;
 }
 
 const rivalSetup = (index: number, tyre: TyreId): Setup => ({ tyre, wing: index % 3, spring: (index * 5) % 3 });
 
-/** Everything a race needs from what was chosen: the cars, the grid, the weather. */
-export function createRace(track: Track, settings: RaceSettings, conditions: Conditions, seed: number, opts: RaceOptions = {}): Race {
+/** The cars of a race or a session: the person's, and a computer driver for every other seat. */
+function carSetups(settings: RaceSettings, conditions: Conditions, seed: number, attract: boolean): CarSetup[] {
   const mine = entryFor(settings.driver);
   const rng = new Rng(hashInts(seed, 0xca75));
   const dry: TyreId[] = ['medium', 'soft', 'hard'];
-  const setups: CarSetup[] = GRID.map((e) => {
-    const human = !opts.attract && e.slot === mine.slot;
+  return GRID.map((e) => {
+    const human = !attract && e.slot === mine.slot;
     const skill = skillOf(e);
-    const ai: AIProfile = { skill, aggression: 0.5 + 0.5 * skill, laneBias: (rng.next() - 0.5) * 0.6, speedMul: 0.93 + 0.07 * skill };
+    const ai: AIProfile = { skill, aggression: 0.5 + 0.5 * skill, laneBias: (rng.next() - 0.5) * 1.1, speedMul: 0.93 + 0.07 * skill };
     // The people choose their own tyres; the computer drivers choose what suits the weather.
     const tyre: TyreId = conditions.weather === 'rain' ? 'wet' : dry[(e.slot + (seed % 3)) % 3]!;
     return { index: e.slot, entry: e, setup: human ? { ...settings.setup } : rivalSetup(e.slot, tyre), human, ai };
   });
-  const grid = gridOrder(seed, conditions.weather === 'rain');
-  return new Race({ track, laps: settings.laps, setups, grid, seed, difficulty: settings.difficulty, weather: conditions.weather, assist: opts.assist ?? false });
+}
+
+/** Everything a race needs from what was chosen: the cars, the grid, the weather. */
+export function createRace(track: Track, settings: RaceSettings, conditions: Conditions, seed: number, opts: RaceOptions = {}): Race {
+  const setups = carSetups(settings, conditions, seed, opts.attract ?? false);
+  const grid = opts.grid ? [...opts.grid] : gridOrder(seed, conditions.weather === 'rain');
+  return new Race({ track, laps: settings.laps, setups, grid, seed, difficulty: settings.difficulty, weather: conditions.weather, assist: opts.assist ?? false, spills: opts.spills });
+}
+
+/** The qualifying session before a race: every car in its box in the pit lane, a few minutes to set a lap, and the grid of the race is the result. */
+export function createQualifying(track: Track, settings: RaceSettings, conditions: Conditions, seed: number, opts: { assist?: boolean; length?: number } = {}): Race {
+  const setups = carSetups(settings, conditions, seed, false);
+  return new Race({
+    track,
+    laps: settings.laps,
+    setups,
+    grid: setups.map((s) => s.index),
+    seed,
+    difficulty: settings.difficulty,
+    weather: conditions.weather,
+    assist: opts.assist ?? false,
+    kind: 'qualifying',
+    sessionLength: opts.length,
+  });
 }

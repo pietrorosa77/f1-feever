@@ -1,13 +1,14 @@
 /**
- * Touch controls for phones and tablets: a strip to steer with under the left thumb, and under the right one the brake and the two
- * buttons of the pit wall. This is the geometry of them and the bookkeeping of the fingers; nothing here knows about the page, so it
- * is all tested without a browser. `ui/app.ts` listens to the screen and feeds it, and `render/touchHud.ts` draws what it says.
+ * Touch controls for phones and tablets: a strip to steer with under the left thumb, and under the right one the brake, the boost and
+ * the two buttons of the pit wall. This is the geometry of them and the bookkeeping of the fingers; nothing here knows about the page,
+ * so it is all tested without a browser. `ui/app.ts` listens to the screen and feeds it, and `render/touchHud.ts` draws what it says.
  *
  * Everything is in CSS pixels (what a finger reports), the size of the screen being `width` by `height`. The car goes by itself:
- * the pedal that is left is the brake (which also reverses), so that one thumb steers and the other can brake and call the pit stop.
+ * the pedal that is left is the brake (which also reverses), so that one thumb steers and the other can brake, deploy the battery and
+ * call the pit stop.
  */
 
-export const HOLD_BUTTONS = ['brake'] as const;
+export const HOLD_BUTTONS = ['brake', 'boost'] as const;
 /** A button that does its job while a finger is on it. */
 export type HoldButton = (typeof HOLD_BUTTONS)[number];
 
@@ -84,11 +85,14 @@ export function touchLayout(width: number, height: number, wants: TouchWants): T
   const stripW = portrait ? width - 2 * margin : Math.round(Math.min(width * 0.4, unit * 4.6));
   const steer: Rect = { x: margin, y: height - margin - stripH, w: stripW, h: stripH };
 
-  // The buttons, from the bottom right corner: the brake along the bottom, and the pit wall's two above it.
+  // The buttons, from the bottom right corner: the brake and the boost along the bottom, and the pit wall's two above them.
   const bottom = height - margin - (portrait ? stripH + 2 * gap : 0);
   const rowY = [bottom - unit, bottom - 2 * unit - gap];
   const pairW = 2 * unit + gap;
-  const buttons: TouchButtonRect[] = [{ id: 'brake', rect: { x: width - margin - pairW, y: rowY[0]!, w: pairW, h: unit } }];
+  const buttons: TouchButtonRect[] = [
+    { id: 'brake', rect: { x: width - margin - pairW, y: rowY[0]!, w: unit, h: unit } },
+    { id: 'boost', rect: { x: width - margin - unit, y: rowY[0]!, w: unit, h: unit } },
+  ];
   if (wants.pit) {
     buttons.push({ id: 'pit', rect: { x: width - margin - unit, y: rowY[1]!, w: unit, h: unit } });
     buttons.push({ id: 'tyre', rect: { x: width - margin - pairW, y: rowY[1]!, w: unit, h: unit } });

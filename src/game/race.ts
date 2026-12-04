@@ -2,13 +2,34 @@ import { clamp, lerp, moveToward, wrapAngle } from '../core/math';
 import { Rng, hashInts } from '../core/rng';
 import { AIDriver } from './ai';
 import { Car, maxTurnRate, type CarSetup, type Surface } from './car';
-import { DIFFICULTIES, SIM_DT, THEMES, TYRES, TYRE_ORDER, WEATHERS, type Difficulty, type TyreId, type Weather } from './data';
+import {
+  AERO,
+  DIFFICULTIES,
+  DRAFT,
+  ERS,
+  SIM_DT,
+  STOP_PENALTY,
+  THEMES,
+  TYRES,
+  TYRE_ORDER,
+  WEATHERS,
+  WET_MELTDOWN,
+  plannedStop,
+  tyreForDistance,
+  type Difficulty,
+  type TyreId,
+  type Weather,
+} from './data';
+import { HazardField, type HazardKind } from './hazards';
 import { collideCars, collideWalls, makeContact } from './physics';
 import { cornerSpeedLimit } from './planning';
-import { Track, TrackLocation, TrackPoint } from './track';
+import { QUALI_GRACE, QUALI_LENGTH, gridFromQuali, newQualiState, qualiPlan } from './qualifying';
+import { Track, TrackLocation, TrackPoint, bayStation } from './track';
 import { TUNING } from './tuning';
 
 export type RacePhase = 'countdown' | 'running' | 'over';
+/** A Grand Prix, or the qualifying session that sets its grid. */
+export type RaceKind = 'race' | 'qualifying';
 
 export type RaceEvent =
   /** `n` of the five start lights are lit. */
@@ -18,19 +39,27 @@ export type RaceEvent =
   | { type: 'lap'; car: number; lap: number; time: number; best: boolean; fastest: boolean }
   | { type: 'finish'; car: number; position: number }
   | { type: 'respawn'; car: number; x: number; y: number }
-  | { type: 'pit'; car: number; stage: 'enter' | 'stop' | 'go' | 'leave' };
+  | { type: 'pit'; car: number; stage: 'enter' | 'stop' | 'go' | 'leave' }
+  /** A car went over oil, or a piece of a car, and spun. */
+  | { type: 'spin'; car: number; cause: HazardKind; x: number; y: number }
+  /** A car finished a race without the stop it had to make: its time is given these seconds more. */
+  | { type: 'penalty'; car: number; seconds: number }
+  /** The chequered flag falls on a qualifying session: whoever has started a timed lap may finish it. */
+  | { type: 'flag' };
 
 export interface HumanKeys {
   up: boolean;
   down: boolean;
   left: boolean;
   right: boolean;
+  /** The boost (Override) button is down. */
+  boost: boolean;
   /** Analog steering from a game pad stick (-1 full left, 1 full right), or null to steer with the left and right keys. */
   stick: number | null;
 }
 
 export function emptyKeys(): HumanKeys {
-  return { up: false, down: false, left: false, right: false, stick: null };
+  return { up: false, down: false, left: false, right: false, boost: false, stick: null };
 }
 
 /** One person at the controls of a car. */
@@ -55,6 +84,12 @@ export interface RaceConfig {
   weather: Weather;
   /** Driving aid for the human: brake automatically before a corner that would be taken too fast. */
   assist?: boolean;
+  /** `qualifying`: a timed session that starts with every car in its box in the pit lane, instead of a race from the grid. */
+  kind?: RaceKind;
+  /** How long a qualifying session lasts, in seconds. */
+  sessionLength?: number;
+  /** Whether oil is left on the road now and then in a race (on unless this says otherwise). */
+  spills?: boolean;
 }
 
 export interface RaceResultEntry {
@@ -66,13 +101,29 @@ export interface RaceResultEntry {
   position: number;
   grid: number;
   finished: boolean;
+  /** The time of the race, with any penalty added. */
   time: number;
+  /** Seconds that were added to the time for a rule broken (the stop that was not made). */
+  penalty: number;
   bestLap: number;
   fastestLap: boolean;
   lapsDone: number;
   stops: number;
   /** How much of its armour the car has left. */
   health: number;
+}
+
+/** One line of the result of a qualifying session. */
+export interface QualiResultEntry {
+  car: number;
+  name: string;
+  fullName: string;
+  team: string;
+  color: string;
+  position: number;
+  /** The best lap, or Infinity for a driver who made none. */
+  best: number;
+  laps: number;
 }
 
 /** The five lights of a start, the seconds they come on at, and how long they stay on before they go out. */
@@ -87,10 +138,20 @@ const PIT_BRAKE = 640;
 const PIT_ACCEL = 520;
 const PIT_RAMP = 300;
 const PIT_APPROACH = 100;
+/** The turn out of a bay into the lane (the radius of the quarter of a circle), and how fast a car goes through it, backwards or forwards. */
+const BAY_TURN = 70;
+const BAY_SPEED = 120;
 /** How long a stop takes: the wheels, and the repairs. */
 const PIT_SERVICE = 2.4;
 const PIT_REPAIR = 2.6;
 const CAR_RESTITUTION_SPEED = 70;
+/** What a car's impact has to be to knock pieces off it. */
+const DEBRIS_CAR_HIT = 250;
+const DEBRIS_WALL_HIT = 300;
+/** The tyres of a qualifying session wear as if it were this many laps long: they are only needed for a few. */
+const QUALI_WEAR_LAPS = 50;
+/** Whether a race has a stop that has to be made: only a race of more than a lap or two. */
+const MANDATORY_STOP_FROM = 2;
 
 const smooth = (t: number): number => {
   const c = clamp(t, 0, 1);
@@ -121,10 +182,21 @@ export class Race {
   onEvent: ((e: RaceEvent) => void) | null = null;
   finishedCount = 0;
 
+  /** A race, or the qualifying session before it; and how long a session lasts. */
+  readonly kind: RaceKind;
+  readonly sessionLength: number;
+  /** The oil and the pieces of cars that lie on the road. */
+  readonly hazards: HazardField;
+  /** The distance the tyres are counted over: a set lasts a share of it. */
+  readonly distance: number;
+  /** Whether a car has to stop for tyres at least once, on pain of a penalty. */
+  readonly mandatoryStop: boolean;
+  /** The chequered flag has fallen on a qualifying session. */
+  chequered = false;
+
   private readonly humanAt: (HumanDriver | undefined)[] = [];
   private readonly drivers: AIDriver[] = [];
   private finishGrace = 0;
-  private skipRequested = false;
   private readonly contact = makeContact();
   private readonly tmpLoc = new TrackLocation();
   private readonly tmpPt = new TrackPoint();
@@ -132,10 +204,16 @@ export class Race {
   private readonly pose2 = new TrackPoint();
   private fastest = Infinity;
   private pitCheck = 0;
+  private readonly seed: number;
 
   constructor(cfg: RaceConfig) {
     this.track = cfg.track;
-    this.laps = cfg.laps;
+    this.kind = cfg.kind ?? 'race';
+    this.sessionLength = cfg.sessionLength ?? QUALI_LENGTH;
+    this.seed = cfg.seed;
+    this.laps = this.kind === 'qualifying' ? 99 : cfg.laps;
+    this.distance = (this.kind === 'qualifying' ? QUALI_WEAR_LAPS : this.laps) * cfg.track.length;
+    this.mandatoryStop = this.kind === 'race' && this.laps >= MANDATORY_STOP_FROM && !!cfg.track.pit;
     this.difficulty = cfg.difficulty;
     this.weather = cfg.weather;
     const diff = DIFFICULTIES[cfg.difficulty];
@@ -144,6 +222,7 @@ export class Race {
     this.rng = new Rng(hashInts(cfg.seed, 0xace));
     this.goAt = LIGHT_TIMES[LIGHT_TIMES.length - 1]! + lerp(HOLD_MIN, HOLD_MAX, new Rng(hashInts(cfg.seed, 0x11a7)).next());
     this.assist = cfg.assist ?? false;
+    this.hazards = new HazardField(cfg.seed, this.kind === 'race' && (cfg.spills ?? true), cfg.track);
     const theme = THEMES[cfg.track.theme];
     const wet = WEATHERS[cfg.weather];
     this.surface = { roadGrip: theme.roadGrip * wet.roadGrip, offroadGrip: theme.offroadGrip * wet.offroadGrip, offroadDrag: theme.offroadDrag };
@@ -161,9 +240,10 @@ export class Race {
 
     cfg.grid.forEach((carIndex, slotIndex) => {
       const car = this.cars[carIndex]!;
+      car.gridPos = slotIndex + 1;
+      if (this.kind === 'qualifying') return;
       const slot = cfg.track.gridSlot(slotIndex);
       car.place(slot.x, slot.y, slot.angle);
-      car.gridPos = slotIndex + 1;
       cfg.track.locate(car.x, car.y, -1, car.loc);
       car.seg = car.loc.seg;
       car.lastS = car.loc.s;
@@ -171,6 +251,7 @@ export class Race {
       car.refreshSpec(cfg.weather);
     });
     for (const car of this.cars) this.drivers[car.index] = new AIDriver(car, this);
+    if (this.kind === 'qualifying') this.openSession();
     this.sortOrder();
   }
 
@@ -197,9 +278,9 @@ export class Race {
     return best;
   }
 
-  /** Jump to the results once every human has finished. */
+  /** Jump to the results once every human has finished (or, in a session, whenever the player says so: the rest is run at once). */
   skip(): void {
-    this.skipRequested = true;
+    this.finishQuickly();
   }
 
   /** Whether every human has finished: there is nothing left for them to do in the race. */
@@ -217,17 +298,47 @@ export class Race {
     this.time += dt;
     this.readInputs(dt);
     for (const car of this.cars) {
+      this.updateSystems(car, dt);
       car.refreshSpec(this.weather);
-      if (car.pitStage !== 'none') this.stepPit(car, dt);
+      if (car.pitStage === 'garage') this.stepGarage(car);
+      else if (car.pitStage !== 'none') this.stepPit(car, dt);
       else car.integrate(dt, this.surface);
     }
     this.collide(dt);
     this.updateTracking();
     this.updateDraft(dt);
+    this.updateOvertake();
     this.updateTyres(dt);
-    this.updatePits(dt);
+    this.hazards.update(this, dt);
+    if (this.kind === 'qualifying') this.updateSession();
+    else this.updatePits(dt);
     this.sortOrder();
     this.checkEnd(dt);
+  }
+
+  /**
+   * Runs what is left of the race (or the session) at once, without anybody watching: what skipping to the results does. Every car
+   * gets to the line, so that the result is the real one, and a player still at the wheel is handed to the computer.
+   */
+  finishQuickly(maxSeconds = this.kind === 'qualifying' ? this.sessionLength + QUALI_GRACE + 30 : 400): void {
+    if (this.isOver()) return;
+    if (this.phase === 'countdown') {
+      this.phase = 'running';
+      this.lights = 0;
+    }
+    for (const h of this.humans) h.car.autopilot = true;
+    const steps = Math.round(maxSeconds / SIM_DT);
+    for (let i = 0; i < steps && !this.isOver(); i++) {
+      if (this.kind === 'race' && this.cars.every((c) => c.finished)) break;
+      this.step(SIM_DT);
+    }
+    this.phase = 'over';
+    this.sortOrder();
+  }
+
+  /** `phase` is changed by the steps, which the compiler cannot see from a loop that runs them. */
+  private isOver(): boolean {
+    return this.phase === 'over';
   }
 
   private stepCountdown(dt: number): void {
@@ -258,6 +369,7 @@ export class Race {
         car.input.throttle = 0;
         car.input.brake = 0;
         car.input.steer = 0;
+        car.input.boost = false;
         continue;
       }
       const human = this.humanAt[car.index];
@@ -276,6 +388,7 @@ export class Race {
     car.input.steer = Math.sign(human.steer) * Math.pow(Math.abs(human.steer), TUNING.steerExpo);
     car.input.throttle = k.up ? 1 : 0;
     car.input.brake = k.down ? 1 : 0;
+    car.input.boost = k.boost;
     human.assisting = Math.max(0, human.assisting - SIM_DT);
     if (this.assist && !k.down) this.autoBrake(human);
   }
@@ -284,7 +397,8 @@ export class Race {
   private autoBrake(human: HumanDriver): void {
     const car = human.car;
     const spec = car.spec;
-    const grip = spec.grip * this.surface.roadGrip;
+    // The wings will be closed in the corner: that is the grip to plan with.
+    const grip = spec.gripClosed * this.surface.roadGrip;
     const limit = cornerSpeedLimit(
       this.track,
       car.loc.seg,
@@ -305,15 +419,22 @@ export class Race {
 
   private collide(dt: number): void {
     const cars = this.cars;
+    const session = this.kind === 'qualifying';
     for (let i = 0; i < cars.length; i++) {
       for (let j = i + 1; j < cars.length; j++) {
         const a = cars[i]!;
         const b = cars[j]!;
         // A freshly respawned (flashing) car phases through traffic instead of ramming it, and the cars in the pit lane keep to themselves.
         if (a.invuln > 0 || b.invuln > 0 || a.pitStage !== 'none' || b.pitStage !== 'none') continue;
+        // In a session the computer drivers leave each other alone: each is on a lap of its own, and only a person can be in their way.
+        if (session && !a.human && !b.human) continue;
         const speed = collideCars(a, b, this.contact);
         if (speed <= 0) continue;
         if (speed > CAR_RESTITUTION_SPEED) this.emit({ type: 'impact', x: this.contact.x, y: this.contact.y, car: a.index, strength: speed, wall: false });
+        if (speed > DEBRIS_CAR_HIT) {
+          this.hazards.fromImpact(this, a, this.contact.x, this.contact.y, speed);
+          this.hazards.fromImpact(this, b, this.contact.x, this.contact.y, speed * 0.8);
+        }
         const base = Math.max(0, speed - 110) * 0.045;
         if (base > 0) {
           a.hurt(base * clamp(b.spec.mass / a.spec.mass, 0.5, 2));
@@ -333,6 +454,7 @@ export class Race {
         car.vy *= scrape;
       }
       if (speed > 90) this.emit({ type: 'impact', x: this.contact.x, y: this.contact.y, car: car.index, strength: speed, wall: true });
+      if (speed > DEBRIS_WALL_HIT) this.hazards.fromImpact(this, car, this.contact.x, this.contact.y, speed);
       const dmg = Math.max(0, speed - TUNING.wallDamageSpeed) * TUNING.wallDamageRate;
       if (dmg > 0) car.hurt(dmg);
     }
@@ -360,6 +482,10 @@ export class Race {
   private onLineCrossed(car: Car): void {
     if (car.lap <= car.maxLap) return;
     car.maxLap = car.lap;
+    if (this.kind === 'qualifying') {
+      this.onSessionLine(car);
+      return;
+    }
     // Cars keep circulating after the flag; those extra laps must not affect times.
     if (car.finished) return;
     if (car.lap >= 1) {
@@ -373,13 +499,50 @@ export class Race {
     }
     car.lapStart = this.time;
     if (car.lap >= this.laps && !car.finished) {
-      car.finished = true;
-      car.finishTime = this.time;
-      car.finishPos = ++this.finishedCount;
-      car.pitWant = false;
-      this.emit({ type: 'finish', car: car.index, position: car.finishPos });
-      if (car.human) car.autopilot = true;
+      // A car in the pit lane as it crosses the line for the last time finishes when it is out of it: its stop is part of its race.
+      if (car.pitStage !== 'none') car.finishPending = true;
+      else this.finishCar(car);
     }
+  }
+
+  /** A car takes the flag: its time, the penalty if it has not made the stop, and its place in the order of the finish. */
+  private finishCar(car: Car): void {
+    car.finishPending = false;
+    car.finished = true;
+    car.finishTime = this.time;
+    // A Grand Prix needs a stop for tyres: whoever finishes without having made one has this much added to their time.
+    if (this.mandatoryStop && car.pitStops === 0) {
+      car.penalty = STOP_PENALTY;
+      this.emit({ type: 'penalty', car: car.index, seconds: STOP_PENALTY });
+    }
+    car.finishPos = ++this.finishedCount;
+    car.pitWant = false;
+    this.emit({ type: 'finish', car: car.index, position: car.finishPos });
+    if (car.human) car.autopilot = true;
+  }
+
+  /** What the wings, the battery and the boost of a car do this step, from what the driver is asking for. */
+  private updateSystems(car: Car, dt: number): void {
+    const inp = car.input;
+    const free = car.pitStage === 'none' && car.spin <= 0;
+    // The wings open on a straight with the throttle down, and close for the brakes and the corners; in the wet they stay closed.
+    const open = free && this.weather === 'dry' && car.speed > AERO.minSpeed && inp.throttle >= (car.aero > 0.5 ? AERO.stayThrottle : AERO.minThrottle) && inp.brake <= 0 && Math.abs(inp.steer) <= AERO.maxSteer;
+    car.aero = moveToward(car.aero, open ? 1 : 0, dt / (open ? AERO.open : AERO.close));
+
+    // The battery: deployed on the button, with the throttle down, and charged by the brakes and by coasting.
+    const wants = free && inp.boost && inp.brake <= 0 && inp.throttle > 0 && car.ers > 0.002;
+    car.boost = moveToward(car.boost, wants ? 1 : 0, dt / (wants ? ERS.rise : ERS.fall));
+    let rate = 0;
+    if (wants) {
+      rate = -ERS.drain * (car.overtake ? ERS.overtakeDrain : 1);
+    } else if (inp.brake > 0 && car.speed > 80) {
+      rate = ERS.regenBrake * inp.brake;
+    } else if (inp.throttle <= 0 && inp.brake <= 0 && car.speed > 60) {
+      rate = ERS.regenCoast;
+    } else {
+      rate = ERS.regenIdle;
+    }
+    car.ers = clamp(car.ers + rate * dt, 0, 1);
   }
 
   /** A car that is close behind another one, in its wake, goes faster: the slipstream. */
@@ -390,30 +553,58 @@ export class Race {
       if (car.speed > 220 && car.pitStage === 'none') {
         const c = Math.cos(car.angle);
         const s = Math.sin(car.angle);
+        const len = car.spec.length;
         for (const o of cars) {
           if (o === car || o.pitStage !== 'none' || o.speed < 160) continue;
           const dx = o.x - car.x;
           const dy = o.y - car.y;
           const ahead = dx * c + dy * s;
-          if (ahead < 34 || ahead > 340) continue;
+          if (ahead < len * DRAFT.near || ahead > len * DRAFT.far) continue;
+          // The wake is as wide as a car at first, and spreads out the further behind the car in front it goes.
+          const reach = car.spec.width * (DRAFT.width + DRAFT.spread * (ahead / len));
           const across = Math.abs(-dx * s + dy * c);
-          if (across > 34) continue;
-          target = Math.max(target, (1 - (ahead - 34) / 306) * (1 - across / 46));
+          if (across > reach) continue;
+          const along = (ahead - len * DRAFT.near) / (len * (DRAFT.far - DRAFT.near));
+          target = Math.max(target, (1 - along) * (1 - across / reach));
         }
       }
       car.draft += (target - car.draft) * Math.min(1, 4 * dt);
     }
   }
 
-  /** Tyres wear with the distance, with the corners and the sliding, and with the wrong kind for the weather; grass sticks to them. */
+  /** The Override mode is on for a car within a second of the car in front of it in the race (not on the first lap: the pack is too close). */
+  private updateOvertake(): void {
+    const order = this.order;
+    for (let i = 0; i < order.length; i++) {
+      const car = order[i]!;
+      const ahead = i > 0 ? order[i - 1]! : null;
+      car.overtake =
+        this.kind === 'race' &&
+        !!ahead &&
+        car.lap >= 1 &&
+        !car.finished &&
+        !ahead.finished &&
+        car.pitStage === 'none' &&
+        ahead.pitStage === 'none' &&
+        car.speed > 120 &&
+        (ahead.progress - car.progress) / Math.max(180, car.speed) < ERS.gap;
+    }
+  }
+
+  /**
+   * Tyres wear with the distance and with the corners and the sliding, and with the wrong kind for the weather; grass sticks to
+   * them. The wear is counted in the length of the race: a set of tyres lasts a share of a Grand Prix, whatever the number of laps.
+   */
   private updateTyres(dt: number): void {
     const dry = this.weather === 'dry';
     for (const car of this.cars) {
       if (car.pitStage !== 'none' || car.finished) continue;
       const t = TYRES[car.tyre];
-      const meltdown = t.id === 'wet' && dry ? 1.7 : 1;
+      const meltdown = t.id === 'wet' && dry ? WET_MELTDOWN : 1;
       const slide = Math.min(1, Math.abs(car.slip) * 4) + (car.offroad ? 0.6 : 0);
-      car.wear = Math.min(1, car.wear + dt * 0.0016 * t.wear * meltdown * (car.speed / 450) * (1 + 1.5 * slide));
+      // A steady pace wears a set out over its share of the race; a car that slides wears it faster.
+      const load = 0.75 + 1.25 * slide;
+      car.wear = Math.min(1, car.wear + ((car.speed * dt) / (t.life * this.distance)) * load * meltdown);
       car.dirt = clamp(car.dirt + (car.offroad ? 0.35 : -0.12) * dt, 0, 1);
     }
   }
@@ -425,14 +616,23 @@ export class Race {
     return s > this.track.length / 2 ? s - this.track.length : s;
   }
 
-  /** The tyres a computer driver would fit now. */
-  private tyreFor(car: Car): TyreId {
-    if (this.weather === 'rain') return 'wet';
-    const left = this.laps - Math.max(0, car.lap) - (car.loc.s / this.track.length);
-    return left > 3.5 ? 'hard' : left > 1.8 ? 'medium' : 'soft';
+  /** The share of the distance of the race that a car has done, from 0 at the line to 1 at the flag. */
+  private done(car: Car): number {
+    return clamp(car.progress / (this.laps * this.track.length), 0, 1);
   }
 
-  /** The computer drivers ask for a stop when their tyres or their car are done, or the weather has changed what is fast. */
+  /** The dry tyres (or the wet ones, in the rain) that get a car from here to the flag with some of their life to spare. */
+  recommendedTyre(car: Car): TyreId {
+    if (this.weather === 'rain') return 'wet';
+    return tyreForDistance(1 - this.done(car));
+  }
+
+  /** The tyres a computer driver would fit now. */
+  private tyreFor(car: Car): TyreId {
+    return this.recommendedTyre(car);
+  }
+
+  /** The computer drivers ask for a stop when it is the time they planned for it, or their tyres or their car are done, or the weather has changed what is fast. */
   private updatePits(dt: number): void {
     const pit = this.track.pit;
     if (!pit) return;
@@ -442,36 +642,62 @@ export class Race {
     for (const car of this.cars) {
       if (car.pitStage !== 'none' || car.finished) continue;
       if (decide && (!car.human || car.autopilot) && !car.pitWant) {
-        const left = this.laps - Math.max(0, car.lap) - car.loc.s / this.track.length;
+        const done = this.done(car);
+        const left = 1 - done;
         const spread = ((car.index * 37) % 11) / 100;
         const wrongTyre = (this.weather === 'rain' && car.tyre !== 'wet') || (this.weather === 'dry' && car.tyre === 'wet');
-        if (left > 1.15 && (car.wear > 0.6 + spread || car.health < 0.4 || wrongTyre)) {
+        // The first stop is planned for the tyres the car started on; later ones are for tyres that are gone, or for a car that is hurt.
+        const planned = this.mandatoryStop && car.pitStops === 0 && done >= plannedStop(car.startTyre, spread);
+        const worn = car.wear > 0.62 + spread && left > 0.2;
+        if (planned || worn || ((car.health < 0.4 || wrongTyre) && left > 0.15)) {
           car.pitWant = true;
           car.pitTyre = this.tyreFor(car);
         }
       }
-      if (!car.pitWant) continue;
-      const u = this.signed(car.loc.s);
-      if (u >= pit.entry && u < pit.entry + 70 && car.speed > 20) this.enterPit(car);
+      this.tryEnterPit(car);
     }
+  }
+
+  /** A car that wants to stop turns into the pit lane at its entry. */
+  private tryEnterPit(car: Car): void {
+    const pit = this.track.pit;
+    if (!pit || !car.pitWant || car.pitStage !== 'none') return;
+    const u = this.signed(car.loc.s);
+    if (u < pit.entry || u >= pit.entry + 70 || car.speed <= 20) return;
+    // Two cars of a team cannot be serviced in the same box at once: the computer driver goes round again.
+    if (this.kind === 'race' && (!car.human || car.autopilot) && this.cars.some((o) => o !== car && o.pitStage !== 'none' && this.teamIndex(o) === this.teamIndex(car))) return;
+    this.enterPit(car);
   }
 
   private enterPit(car: Car): void {
     const pit = this.track.pit!;
     car.pitStage = 'in';
     car.pitWant = false;
+    // A lap that has the pit lane in it is not a timed one.
+    if (car.quali) car.quali.lapStart = -1;
     car.pitU = this.signed(car.loc.s);
     car.pitFromLateral = car.loc.lateral;
     car.pitBlend = 0;
-    const team = this.teamIndex(car);
-    const second = car.entry.team.drivers[1] === car.entry.driver ? 1 : -1;
-    car.pitBox = pit.boxes[team]! + second * 27;
+    car.pitG = -1;
+    if (this.kind === 'qualifying') {
+      // A car that is back stops in the lane just past its bay, and reverses into it.
+      car.pitBay = this.bayAt(car);
+      car.pitBox = car.pitBay + BAY_TURN;
+    } else {
+      car.pitBox = pit.boxes[this.teamIndex(car)]!;
+    }
     car.pitSide = pit.side;
     this.emit({ type: 'pit', car: car.index, stage: 'enter' });
   }
 
   private teamIndex(car: Car): number {
     return Math.floor(car.entry.slot / 2);
+  }
+
+  /** Where along the lane the bay of a car is: the two cars of a team have a bay each, side by side in front of their garage. */
+  private bayAt(car: Car): number {
+    const second = car.entry.team.drivers[1] === car.entry.driver ? 1 : -1;
+    return bayStation(this.track.pit!, this.teamIndex(car), second);
   }
 
   /** The pose of a car at distance `u` from the line with this much lateral offset: its place, and the way the road runs there. */
@@ -482,13 +708,48 @@ export class Race {
     return out;
   }
 
+  /** How long the way between a bay and the lane is: straight out of the bay, then a quarter of a circle into the lane. */
+  private bayLength(): number {
+    return this.bayStraight() + (Math.PI / 2) * BAY_TURN;
+  }
+
+  private bayStraight(): number {
+    const pit = this.track.pit!;
+    return Math.max(0, pit.bayOffset - pit.laneOffset - BAY_TURN);
+  }
+
+  /**
+   * Where a car is, `p` units along the way from its bay to the lane, and the way it faces: out of the bay nose first, then round
+   * into the direction of the lane. The pose is put in `out` (its `angle` is the car's).
+   */
+  private bayPose(car: Car, p: number, out: TrackPoint): TrackPoint {
+    const pit = this.track.pit!;
+    const straight = this.bayStraight();
+    const q = clamp(p, 0, this.bayLength());
+    let u = car.pitBay;
+    let off = pit.bayOffset - Math.min(q, straight);
+    let turned = 0;
+    if (q > straight) {
+      turned = (q - straight) / BAY_TURN;
+      u += BAY_TURN * Math.sin(turned);
+      off -= BAY_TURN * (1 - Math.cos(turned));
+    }
+    this.track.pointAt(u, out);
+    const lateral = pit.side * (out.hw + off);
+    out.x += out.nx * lateral;
+    out.y += out.ny * lateral;
+    out.angle += pit.side * (Math.PI / 2 - turned);
+    return out;
+  }
+
   /** How far from the centreline the car is at distance `u`: the road, then the lane, then the box, and back. */
   private pitLateral(car: Car, u: number, leaving: boolean): number {
     const pit = this.track.pit!;
     this.track.pointAt(u, this.tmpPt);
     const hw = this.tmpPt.hw;
     const lane = pit.side * (hw + pit.laneOffset);
-    const box = pit.side * (hw + pit.boxOffset);
+    // A race stop is made in the working lane, in the box; in a session the car stays in the lane until it backs into its bay.
+    const box = this.kind === 'qualifying' ? lane : pit.side * (hw + pit.boxOffset);
     if (!leaving) {
       const road = u < pit.entry + PIT_RAMP ? lerp(car.pitFromLateral, lane, smooth((u - pit.entry) / PIT_RAMP)) : lane;
       return lerp(road, box, smooth((u - (car.pitBox - PIT_APPROACH)) / (PIT_APPROACH * 0.8)));
@@ -500,9 +761,14 @@ export class Race {
   /** A car in the pit lane is driven along the lane by the race: it brakes for the limit and for its box, is serviced, and pulls away. */
   private stepPit(car: Car, dt: number): void {
     const pit = this.track.pit!;
+    const session = this.kind === 'qualifying';
     car.px = car.x;
     car.py = car.y;
     car.pa = car.angle;
+    if (car.pitStage === 'park') {
+      this.stepPark(car, dt);
+      return;
+    }
     let v = car.speed;
     if (car.pitStage === 'service') {
       car.pitTime -= dt;
@@ -522,25 +788,47 @@ export class Race {
       if (toBox < 1.5 && v < 25) {
         car.pitU = car.pitBox;
         v = 0;
-        car.pitStage = 'service';
-        const damage = 1 - car.health;
-        car.pitTotal = car.pitTime = PIT_SERVICE + PIT_REPAIR * damage;
+        if (session) {
+          // In a session the car backs into its bay and waits there until it is sent out again.
+          car.pitStage = 'park';
+          car.pitG = this.bayLength();
+          car.pitWant = false;
+        } else {
+          car.pitStage = 'service';
+          const damage = 1 - car.health;
+          car.pitTotal = car.pitTime = PIT_SERVICE + PIT_REPAIR * damage;
+        }
         this.emit({ type: 'pit', car: car.index, stage: 'stop' });
       }
     } else {
-      v = Math.min(PIT_LIMIT * 1.1, v + PIT_ACCEL * dt);
+      v = Math.min(car.pitG >= 0 ? BAY_SPEED : PIT_LIMIT * 1.1, v + PIT_ACCEL * dt);
     }
-    if (v > 0) car.pitU += v * dt;
-    const leaving = car.pitStage === 'out';
-    const lateral = this.pitLateral(car, car.pitU, leaving);
-    const here = this.place(car.pitU, lateral, this.pose);
-    const next = this.place(car.pitU + 12, this.pitLateral(car, car.pitU + 12, leaving), this.pose2);
-    const heading = Math.atan2(next.y - here.y, next.x - here.x);
-    // The car turns into the lane over the first moments, not in a single step.
-    car.pitBlend = Math.min(1, car.pitBlend + dt / 0.5);
-    car.angle += wrapAngle(heading - car.angle) * Math.min(1, smooth(car.pitBlend) * 12 * dt + (car.pitStage === 'service' ? 1 : 0));
-    car.x = here.x;
-    car.y = here.y;
+    if (car.pitG >= 0) {
+      // Still on the way from the bay to the lane (or in the bay, being serviced): the car follows that way, and faces along it.
+      if (car.pitStage === 'out') {
+        car.pitG += v * dt;
+        if (car.pitG >= this.bayLength()) {
+          car.pitU = car.pitBay + BAY_TURN;
+          car.pitG = -1;
+        }
+      }
+      const at = this.bayPose(car, car.pitG, this.pose);
+      car.x = at.x;
+      car.y = at.y;
+      car.angle = at.angle;
+    } else {
+      if (v > 0) car.pitU += v * dt;
+      const leaving = car.pitStage === 'out';
+      const lateral = this.pitLateral(car, car.pitU, leaving);
+      const here = this.place(car.pitU, lateral, this.pose);
+      const next = this.place(car.pitU + 12, this.pitLateral(car, car.pitU + 12, leaving), this.pose2);
+      const heading = Math.atan2(next.y - here.y, next.x - here.x);
+      // The car turns into the lane over the first moments, not in a single step.
+      car.pitBlend = Math.min(1, car.pitBlend + dt / 0.5);
+      car.angle += wrapAngle(heading - car.angle) * Math.min(1, smooth(car.pitBlend) * 12 * dt + (car.pitStage === 'service' ? 1 : 0));
+      car.x = here.x;
+      car.y = here.y;
+    }
     car.vx = Math.cos(car.angle) * v;
     car.vy = Math.sin(car.angle) * v;
     car.speed = v;
@@ -553,16 +841,53 @@ export class Race {
     if (car.pitStage === 'out' && car.pitU >= pit.exit) {
       car.pitStage = 'none';
       car.invuln = 1.2;
+      const q = car.quali;
+      // A run of a session: the out lap is not timed; the next time the car crosses the line starts a lap that is.
+      if (q) {
+        q.runs++;
+        q.runLaps = 0;
+        q.lapStart = -1;
+      }
       this.emit({ type: 'pit', car: car.index, stage: 'leave' });
+      if (car.finishPending) this.finishCar(car);
+    }
+  }
+
+  /** In a session a car that is back reverses into its bay, the way it came out. */
+  private stepPark(car: Car, dt: number): void {
+    // Quick at first, then easing in as it gets there.
+    const rate = BAY_SPEED * (0.3 + 0.7 * clamp(car.pitG / 50, 0, 1));
+    car.pitG = Math.max(0, car.pitG - rate * dt);
+    const at = this.bayPose(car, car.pitG, this.pose);
+    car.x = at.x;
+    car.y = at.y;
+    car.angle = at.angle;
+    car.vx = 0;
+    car.vy = 0;
+    car.speed = 0;
+    car.w = 0;
+    car.skid = 0;
+    car.slip = 0;
+    car.offroad = false;
+    car.steerVis *= 0.9;
+    car.draft = 0;
+    if (car.pitG <= 0) {
+      car.pitStage = 'garage';
+      car.pitU = car.pitBay;
     }
   }
 
   /* ------------------------------------------------------------------- the rest */
 
-  /** The player asks for a stop at the next pit entry, or takes the call back. Returns whether a stop is now wanted. */
+  /**
+   * The player asks for a stop at the next pit entry, or takes the call back. Returns whether a stop is now wanted. (In a session
+   * a car waiting in its box is sent out instead: see `goOut`.)
+   */
   togglePit(car: Car): boolean {
     if (!this.track.pit || car.finished || car.pitStage !== 'none') return car.pitWant;
     car.pitWant = !car.pitWant;
+    // Unless the player has picked tyres, the ones that suit what is left of the race are fitted.
+    if (car.pitWant && !car.pitTyreChosen && this.kind === 'race') car.pitTyre = this.recommendedTyre(car);
     return car.pitWant;
   }
 
@@ -570,6 +895,7 @@ export class Race {
   chooseTyre(car: Car, dir = 1): TyreId {
     const at = TYRE_ORDER.indexOf(car.pitTyre);
     car.pitTyre = TYRE_ORDER[(at + dir + TYRE_ORDER.length) % TYRE_ORDER.length]!;
+    car.pitTyreChosen = true;
     return car.pitTyre;
   }
 
@@ -583,32 +909,53 @@ export class Race {
     car.place(this.tmpPt.x, this.tmpPt.y, this.tmpPt.angle);
     car.invuln = 2.5;
     car.lastHitBy = -1;
+    car.spin = 0;
     track.locate(car.x, car.y, -1, car.loc);
     car.seg = car.loc.seg;
     car.lastS = car.loc.s;
     car.progress = car.lap * track.length + car.loc.s;
+    // A lap that was cut short by a reset is not a timed one.
+    if (car.quali) car.quali.lapStart = -1;
     this.emit({ type: 'respawn', car: car.index, x: car.x, y: car.y });
   }
 
-  /** Finished cars first, in the order they crossed the line, then the cars still racing, by how far they have got. */
+  /**
+   * The race in order: finished cars first, by their time with any penalty (for an equal time, the one that crossed the line first),
+   * then the cars still racing, by how far they have got. In a session, by the best lap.
+   */
   private sortOrder(): void {
     const order = this.order.length ? this.order : (this.order = [...this.cars]);
-    order.sort((a, b) => {
-      if (a.finished && b.finished) return a.finishPos - b.finishPos;
-      if (a.finished) return -1;
-      if (b.finished) return 1;
-      return b.progress - a.progress;
-    });
+    if (this.kind === 'qualifying') {
+      order.sort((a, b) => {
+        const ta = a.quali!.best;
+        const tb = b.quali!.best;
+        if (ta !== tb) return ta < tb ? -1 : 1;
+        return b.progress - a.progress;
+      });
+    } else {
+      order.sort((a, b) => {
+        if (a.finished && b.finished) return a.finishTime + a.penalty - (b.finishTime + b.penalty) || a.finishPos - b.finishPos;
+        if (a.finished) return -1;
+        if (b.finished) return 1;
+        return b.progress - a.progress;
+      });
+    }
     for (let i = 0; i < order.length; i++) order[i]!.position = i + 1;
   }
 
   /** Ends once every human has finished and the rest of the field has had a moment to follow (or the players skip). */
   private checkEnd(dt: number): void {
+    if (this.kind === 'qualifying') {
+      this.checkSessionEnd(dt);
+      return;
+    }
     const allDone = this.cars.every((c) => c.finished);
     if (this.humans.length) {
       if (this.humansDone) {
+        // A player who was given a penalty is classified behind the cars that finish within it: they are given the time to.
+        const owed = Math.max(0, ...this.humans.map((h) => h.car.penalty));
         this.finishGrace += dt;
-        if (allDone || this.finishGrace > FINISH_GRACE || this.skipRequested) this.phase = 'over';
+        if (allDone || this.finishGrace > FINISH_GRACE + owed) this.phase = 'over';
       }
     } else if (allDone) {
       this.phase = 'over';
@@ -635,12 +982,215 @@ export class Race {
       position: i + 1,
       grid: c.gridPos,
       finished: c.finished,
-      time: c.finished ? c.finishTime : 0,
+      time: c.finished ? c.finishTime + c.penalty : 0,
+      penalty: c.penalty,
       bestLap: c.bestLap,
       fastestLap: c.index === fastest,
       lapsDone: Math.max(0, Math.min(this.laps, c.lap)),
       stops: c.pitStops,
       health: c.health,
     }));
+  }
+
+  /* ------------------------------------------------------------ the qualifying session */
+
+  /** Seconds left of a qualifying session (0 once the flag has fallen). */
+  get timeLeft(): number {
+    return Math.max(0, this.sessionLength - this.time);
+  }
+
+  /** The cars out on the track, and the ones in the pits: what the pit wall's traffic monitor counts. */
+  traffic(): { onTrack: number; inPits: number } {
+    let onTrack = 0;
+    for (const c of this.cars) if (c.pitStage === 'none') onTrack++;
+    return { onTrack, inPits: this.cars.length - onTrack };
+  }
+
+  /**
+   * The cars on the track, soonest first, with the seconds each is from the pit exit and whether it is on a timed lap: what a driver
+   * waiting in the pits has to choose a moment out of.
+   */
+  exitTraffic(): { car: Car; seconds: number; flying: boolean }[] {
+    const pit = this.track.pit;
+    if (!pit) return [];
+    const L = this.track.length;
+    const out: { car: Car; seconds: number; flying: boolean }[] = [];
+    for (const c of this.cars) {
+      if (c.pitStage !== 'none') continue;
+      const gap = (((pit.exit - c.loc.s) % L) + L) % L;
+      out.push({ car: c, seconds: gap / Math.max(180, c.speed), flying: !!c.quali && c.quali.lapStart >= 0 });
+    }
+    return out.sort((a, b) => a.seconds - b.seconds);
+  }
+
+  /** How long a car in its bay needs to be at the pit exit if it is sent out now: the tyres, the way out of the bay and the lane. */
+  exitTime(car: Car): number {
+    const pit = this.track.pit;
+    if (!pit) return 0;
+    const lane = Math.max(0, pit.exit - (car.pitBay + BAY_TURN));
+    return PIT_SERVICE + this.bayLength() / BAY_SPEED + lane / PIT_LIMIT;
+  }
+
+  /**
+   * How many seconds the next car on the circuit is from the pit exit (and which one it is): the car a driver waiting in the pit lane
+   * would meet first when it pulled out. `null` when there is nobody out.
+   */
+  nextToExit(): { car: Car; seconds: number; flying: boolean } | null {
+    return this.exitTraffic()[0] ?? null;
+  }
+
+  /** Puts every car in its bay, in the garage, and gives each computer driver the plan of its session. */
+  private openSession(): void {
+    const track = this.track;
+    const pit = track.pit!;
+    const pt = this.pose;
+    const L = track.length;
+    this.phase = 'running';
+    for (const car of this.cars) {
+      car.pitBay = this.bayAt(car);
+      car.pitBox = car.pitBay + BAY_TURN;
+      car.pitU = car.pitBay;
+      car.pitG = 0;
+      car.pitSide = pit.side;
+      const here = this.bayPose(car, 0, pt);
+      car.place(here.x, here.y, here.angle);
+      car.pitStage = 'garage';
+      track.locate(car.x, car.y, -1, car.loc);
+      car.seg = car.loc.seg;
+      car.lastS = car.loc.s;
+      car.lap = car.pitBay < 0 ? -1 : 0;
+      car.progress = car.lap * L + car.loc.s;
+      const q = newQualiState();
+      const plan = qualiPlan(new Rng(hashInts(this.seed, 0x9a11, car.index)), this.sessionLength);
+      // The computer drivers go out on slicks, or on wets in the rain; a person has the tyres they chose to start on.
+      if (!car.human) {
+        car.tyre = car.startTyre = car.pitTyre = this.weather === 'rain' ? 'wet' : 'soft';
+        q.exitAt = plan.exitAt;
+        q.flyLaps = plan.flyLaps;
+      } else {
+        car.pitTyre = car.tyre;
+        q.exitAt = Infinity;
+      }
+      car.quali = q;
+      car.refreshSpec(this.weather);
+    }
+  }
+
+  /** A car in its box (parked in the pit lane in a session) stays where it is. */
+  private stepGarage(car: Car): void {
+    car.px = car.x;
+    car.py = car.y;
+    car.pa = car.angle;
+    car.vx = 0;
+    car.vy = 0;
+    car.w = 0;
+    car.speed = 0;
+    car.skid = 0;
+    car.slip = 0;
+    car.offroad = false;
+    car.steerVis *= 0.9;
+    car.draft = 0;
+  }
+
+  /** Sends a car out of its bay: the tyres it is to run are fitted, and it drives out into the lane and away. */
+  private sendOut(car: Car): void {
+    car.pitStage = 'service';
+    car.pitTime = car.pitTotal = PIT_SERVICE;
+    car.pitBlend = 0;
+    car.pitG = 0;
+    this.emit({ type: 'pit', car: car.index, stage: 'stop' });
+  }
+
+  /** The player leaves the garage (the session goes on, and the flag has not fallen). Returns whether the car is on its way. */
+  goOut(car: Car): boolean {
+    if (this.kind !== 'qualifying' || car.pitStage !== 'garage' || this.chequered || this.phase !== 'running') return false;
+    this.sendOut(car);
+    return true;
+  }
+
+  /** A person who is back in the garage may end the session there: the rest of it is run at once (see `skip`). */
+  get canEndSession(): boolean {
+    return this.kind === 'qualifying' && this.phase === 'running' && this.humans.length > 0 && this.humans.every((h) => h.car.pitStage === 'garage');
+  }
+
+  /** The session's own rules, every step: the flag, and the computer drivers going out and coming in. */
+  private updateSession(): void {
+    if (!this.chequered && this.time >= this.sessionLength) {
+      this.chequered = true;
+      this.emit({ type: 'flag' });
+    }
+    for (const car of this.cars) {
+      const q = car.quali!;
+      const driven = car.human && !car.autopilot;
+      if (!driven) {
+        if (car.pitStage === 'garage') {
+          if (!this.chequered && q.runs === 0 && this.time >= q.exitAt) this.sendOut(car);
+        } else if (car.pitStage === 'none' && !car.pitWant && q.runs > 0) {
+          // Back in when the planned laps are made, or when the flag has fallen and no lap is left to finish.
+          if (q.runLaps >= q.flyLaps || (this.chequered && q.lapStart < 0)) car.pitWant = true;
+        }
+      }
+      this.tryEnterPit(car);
+    }
+  }
+
+  /** A car crossed the line out on the circuit: the end of an out lap, which starts a timed lap, or the end of a timed one. */
+  private onSessionLine(car: Car): void {
+    const q = car.quali!;
+    if (car.pitStage !== 'none') return;
+    if (q.lapStart < 0) {
+      if (this.time < this.sessionLength) q.lapStart = this.time;
+      return;
+    }
+    const lapTime = this.time - q.lapStart;
+    const best = lapTime < q.best;
+    q.last = lapTime;
+    q.laps++;
+    q.runLaps++;
+    if (best) {
+      q.best = lapTime;
+      car.bestLap = lapTime;
+    }
+    const fastest = lapTime < this.fastest;
+    if (fastest) this.fastest = lapTime;
+    car.lapTimes.push(lapTime);
+    this.emit({ type: 'lap', car: car.index, lap: q.laps, time: lapTime, best, fastest });
+    // The next lap is timed as well while there is time to start one: a driver may keep pushing.
+    q.lapStart = this.time < this.sessionLength ? this.time : -1;
+  }
+
+  /** The session is over once the flag has fallen and every timed lap that was begun has been finished (or when it has waited long enough). */
+  private checkSessionEnd(dt: number): void {
+    if (!this.chequered) return;
+    const live = this.cars.some((c) => c.quali!.lapStart >= 0);
+    this.finishGrace = live ? 0 : this.finishGrace + dt;
+    if (this.finishGrace > 1.5 || this.time > this.sessionLength + QUALI_GRACE) this.phase = 'over';
+  }
+
+  /** How the session stands (or ended): the best laps in order, and the drivers who never set one at the back. */
+  qualifyingResults(): QualiResultEntry[] {
+    const pace = (c: Car): number => {
+      const [speed, accel, grip] = c.entry.team.ratings;
+      return (speed + accel + 1.3 * grip) / 3.3 + c.entry.driver.skill * 3;
+    };
+    const grid = gridFromQuali(this.cars.map((c) => ({ car: c.index, best: c.quali?.best ?? Infinity, pace: pace(c) })));
+    return grid.map((index, i) => {
+      const c = this.cars[index]!;
+      return {
+        car: c.index,
+        name: c.name,
+        fullName: c.fullName,
+        team: c.entry.team.name,
+        color: c.color,
+        position: i + 1,
+        best: c.quali?.best ?? Infinity,
+        laps: c.quali?.laps ?? 0,
+      };
+    });
+  }
+
+  /** The cars of the grid of the race, from pole position to the back, as the session left them. */
+  gridFromSession(): number[] {
+    return this.qualifyingResults().map((r) => r.car);
   }
 }

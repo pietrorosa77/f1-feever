@@ -5,10 +5,13 @@ import type { Car } from '../game/car';
 import { SIM_DT, TYRES, TYRE_ORDER } from '../game/data';
 import type { Race, RaceEvent } from '../game/race';
 import { TrackPoint } from '../game/track';
+import { drawBoostFlame } from './boostFlame';
 import { Effects, drawRainOverlay } from './effects';
 import { PIT_COLOR, PURPLE, drawHud, formatLap, ordinal, type Banner, type FeedItem, type HudKeys, type HudState } from './hud';
 import { viewScale } from './layout';
 import { NightLayer } from './nightLayer';
+import { drawDebrisArt, drawOilArt } from './roadArt';
+import { drawSessionHud } from './sessionHud';
 import { drawCarShadow, drawCarSprite, lookOf, prepareCarSprites, traceCarBody, type CarLook } from './sprites';
 import { tilesPerView } from './tileCache';
 import { drawTouchControls, type TouchView } from './touchHud';
@@ -85,6 +88,10 @@ export class RaceView {
   private feed: FeedItem[] = [];
   private banner: Banner | null = null;
   private hintTimer = 0;
+  /** Whether the car being followed was deploying its battery a moment ago (the sound is of the start of it). */
+  private boostOn = false;
+  /** Seconds left that a second press of the confirm key ends the session. */
+  private endAsked = 0;
   private wrongTimer = 0;
   private stuckTimer = 0;
   private resetCooldown = 0;
@@ -114,7 +121,7 @@ export class RaceView {
     this.venue = opts.venue;
     this.follow = race.humans[0]?.car ?? race.order[0] ?? race.cars[0]!;
     this.drawOrder = [...race.cars];
-    this.trackView = new TrackView(race.track, race.weather === 'rain', ATLASES);
+    this.trackView = new TrackView(race.track, race.weather === 'rain', ATLASES, race.kind === 'qualifying');
     for (const car of race.cars) this.looks[car.index] = lookOf(car.entry.team, car.entry.driver);
     prepareCarSprites(this.looks.filter(Boolean), TYRE_ORDER.map((id) => TYRES[id].color));
     race.onEvent = (e) => this.onEvent(e);
@@ -143,22 +150,53 @@ export class RaceView {
     this.snapCamera();
   }
 
-  /** Calls the car into the pits at the end of the lap, or takes the call back. */
+  /**
+   * The pit key. In a race it calls the car into the pits at the end of the lap, or takes the call back. In a qualifying session it sends
+   * the car out of its garage, and out on the track it calls the car back in at the end of the lap.
+   */
   requestPit(): void {
-    const car = this.race.humans[0]?.car;
-    if (!car || !this.race.track.pit || this.race.phase !== 'running' || car.finished || car.pitStage !== 'none') return;
-    const wanted = this.race.togglePit(car);
+    const race = this.race;
+    const car = race.humans[0]?.car;
+    if (!car || !race.track.pit || race.phase !== 'running' || car.finished) return;
+    if (race.kind === 'qualifying' && car.pitStage === 'garage') {
+      if (race.goOut(car)) {
+        this.audio?.play('select', { volume: 0.7 });
+        this.say(`GOING OUT  -  ${TYRES[car.pitTyre].name.toUpperCase()} TYRES`, TYRES[car.pitTyre].color, 2.6);
+      } else {
+        this.say('THE CHEQUERED FLAG HAS FALLEN', '#ffffff', 2.4);
+      }
+      return;
+    }
+    if (car.pitStage !== 'none') return;
+    const wanted = race.togglePit(car);
     this.audio?.play('select', { volume: 0.7 });
-    this.say(wanted ? `BOX BOX  -  ${TYRES[car.pitTyre].name.toUpperCase()} TYRES AT THE END OF THE LAP` : 'PIT CALL CANCELLED', wanted ? PIT_COLOR : '#ffffff', 2.6);
+    if (race.kind === 'qualifying') this.say(wanted ? 'BOX BOX  -  BACK IN THE PITS AT THE END OF THE LAP' : 'PIT CALL CANCELLED', wanted ? PIT_COLOR : '#ffffff', 2.6);
+    else this.say(wanted ? `BOX BOX  -  ${TYRES[car.pitTyre].name.toUpperCase()} TYRES AT THE END OF THE LAP` : 'PIT CALL CANCELLED', wanted ? PIT_COLOR : '#ffffff', 2.6);
   }
 
-  /** Picks the tyres for the next stop. */
+  /** Picks the tyres for the next stop (or, in the garage, for the next run). */
   cycleTyre(): void {
     const car = this.race.humans[0]?.car;
-    if (!car || !this.race.track.pit || car.pitStage !== 'none') return;
+    if (!car || !this.race.track.pit || (car.pitStage !== 'none' && car.pitStage !== 'garage')) return;
     const id = this.race.chooseTyre(car, 1);
     this.audio?.play('move', { volume: 0.8 });
     this.say(`PIT TYRES: ${TYRES[id].name.toUpperCase()}`, TYRES[id].color, 2);
+  }
+
+  /** The confirm key: skips to the results once the race is over for the player; in a session it ends it, asking twice so that a slip costs nothing. */
+  confirm(): void {
+    const race = this.race;
+    if (race.humansDone) {
+      race.skip();
+      return;
+    }
+    if (!race.canEndSession) return;
+    if (this.endAsked > 0) {
+      race.skip();
+      return;
+    }
+    this.endAsked = 3;
+    this.say('PRESS ENTER AGAIN TO END THE SESSION', '#ffffff', 3);
   }
 
   /* ------------------------------------------------------------------ update */
@@ -254,6 +292,7 @@ export class RaceView {
       if (this.banner.age > this.banner.ttl) this.banner = null;
     }
     this.hintTimer = Math.max(0, this.hintTimer - dt);
+    this.endAsked = Math.max(0, this.endAsked - dt);
   }
 
   private updateAudio(dt: number): void {
@@ -300,6 +339,11 @@ export class RaceView {
     if (race.phase === 'running') skid = f.skid * Math.min(1, f.speed / 200);
     a.setSkid(skid);
     a.setRain(race.weather === 'rain' && race.phase !== 'over' ? 1 : 0);
+
+    // The whoosh of the battery being deployed, as the boost begins.
+    const boosting = f.boost > 0.3 && f.pitStage === 'none';
+    if (boosting && !this.boostOn) a.play('boost', { volume: f.overtake ? 0.9 : 0.6 });
+    this.boostOn = boosting;
 
     // The wheel guns of the stop.
     if (f.pitStage === 'service') {
@@ -388,14 +432,15 @@ export class RaceView {
         break;
       case 'lap': {
         const car = cars[e.car]!;
+        const session = this.race.kind === 'qualifying';
         if (car === this.follow) {
           a?.play(e.best ? 'best' : 'lap');
           const left = this.race.laps - e.lap;
-          this.say(`LAP ${e.lap}  ${formatLap(e.time)}${e.best ? '  BEST!' : ''}`, e.best ? '#9fe3ff' : '#ffffff', 3.2);
-          if (left === 1 && !car.finished) this.announce({ text: 'FINAL LAP', color: '#ffd23f', ttl: 1.8, pop: true });
+          this.say(`${session ? 'TIMED LAP' : `LAP ${e.lap}`}  ${formatLap(e.time)}${e.best ? '  BEST!' : ''}`, e.best ? '#9fe3ff' : '#ffffff', 3.2);
+          if (!session && left === 1 && !car.finished) this.announce({ text: 'FINAL LAP', color: '#ffd23f', ttl: 1.8, pop: true });
         }
-        if (e.fastest && this.race.laps > 1) {
-          this.say(`FASTEST LAP  ${car.entry.driver.code}  ${formatLap(e.time)}`, PURPLE, 3.4);
+        if (e.fastest && (session || this.race.laps > 1)) {
+          this.say(`${session ? 'POLE LAP' : 'FASTEST LAP'}  ${car.entry.driver.code}  ${formatLap(e.time)}`, PURPLE, 3.4);
           if (car !== this.follow) a?.play('best', { volume: 0.45 });
         }
         break;
@@ -414,21 +459,50 @@ export class RaceView {
       case 'pit': {
         const car = cars[e.car]!;
         if (car !== this.follow) break;
+        const session = this.race.kind === 'qualifying';
         if (e.stage === 'enter') {
           a?.play('pit', { volume: 0.7 });
           this.say('PIT LANE  -  LIMITER ON', PIT_COLOR, 2.8);
         } else if (e.stage === 'stop') {
           a?.play('pit');
-          this.announce({ text: 'PIT STOP', sub: `${TYRES[car.pitTyre].name.toUpperCase()} TYRES`, color: PIT_COLOR, ttl: 1.4 });
-          this.gunClock = 0.15;
+          if (!session) {
+            this.announce({ text: 'PIT STOP', sub: `${TYRES[car.pitTyre].name.toUpperCase()} TYRES`, color: PIT_COLOR, ttl: 1.4 });
+            this.gunClock = 0.15;
+          } else if (car.pitStage === 'service') {
+            this.announce({ text: 'TYRES ON', sub: `${TYRES[car.pitTyre].name.toUpperCase()}`, color: TYRES[car.pitTyre].color, ttl: 1.4 });
+            this.gunClock = 0.15;
+          } else {
+            this.say('BACK IN THE GARAGE', PIT_COLOR, 2.4);
+          }
         } else if (e.stage === 'go') {
           a?.play('repair', { volume: 0.8 });
           this.announce({ text: 'GO GO GO', color: '#7dff9a', ttl: 1, pop: true });
+          // The first seconds of a run out of the garage: the keys of the car are shown again.
+          if (session) this.hintTimer = 9;
         } else {
-          this.say(`BACK ON TRACK  -  ${TYRES[car.tyre].name.toUpperCase()} TYRES`, TYRES[car.tyre].color, 3);
+          this.say(session ? `OUT LAP  -  THE NEXT LAP IS TIMED` : `BACK ON TRACK  -  ${TYRES[car.tyre].name.toUpperCase()} TYRES`, TYRES[car.tyre].color, 3);
         }
         break;
       }
+      case 'spin': {
+        const car = cars[e.car]!;
+        const s = this.spatial(e.x, e.y);
+        a?.play('spin', { volume: Math.max(0.25, s.volume), pan: s.pan });
+        if (car === this.follow) {
+          this.shake(6);
+          this.say(e.cause === 'oil' ? 'OIL ON THE ROAD  -  SPIN!' : 'DEBRIS  -  SPIN!', '#ffb21a', 2.6);
+        }
+        break;
+      }
+      case 'penalty': {
+        const car = cars[e.car]!;
+        if (car === this.follow && car.human) this.say(`+${e.seconds} s PENALTY  -  NO PIT STOP MADE`, '#ff6b5a', 4);
+        break;
+      }
+      case 'flag':
+        a?.play('siren', { volume: 0.6 });
+        this.announce({ text: 'CHEQUERED FLAG', sub: 'a lap already begun still counts', color: '#ffffff', ttl: 3, pop: true });
+        break;
       default:
         break;
     }
@@ -493,6 +567,8 @@ export class RaceView {
       // where nothing moves, one a frame while racing, and fewer still when frames are already running late.
       rate: this.tileRate(),
     });
+    this.drawHazards(ctx, view);
+    this.fx.drawWakes(ctx, view, race);
     this.drawCars(ctx, view, scale);
     this.fx.drawParticles(ctx, view);
     this.trackView.drawTop(ctx, view);
@@ -509,6 +585,7 @@ export class RaceView {
   private renderHud(ctx: CanvasRenderingContext2D, W: number, H: number, touch: TouchView | null): void {
     const state = this.hudState(touch);
     drawHud(ctx, W, H, state);
+    if (this.race.kind === 'qualifying') drawSessionHud(ctx, W, H, state);
     // The controls are drawn last, every frame, so that a finger on one is answered at once.
     if (touch) drawTouchControls(ctx, state, touch);
   }
@@ -529,6 +606,7 @@ export class RaceView {
       wrongWay: this.wrongTimer > 0.8,
       stuckHint: this.stuckTimer > 3,
       autoBrake: !!human && human.assisting > 0,
+      endAsked: this.endAsked > 0,
       keys: this.getKeys(),
       touch: touch ? { k: touch.layout.k * touch.px, speedoX: touch.layout.speedo.x * touch.px, speedoBottom: touch.layout.speedo.bottom * touch.px } : undefined,
       venue: this.venue,
@@ -561,12 +639,21 @@ export class RaceView {
     return gap <= d;
   }
 
+  /** The oil and the pieces of cars that lie on the road, under the cars. */
+  private drawHazards(ctx: CanvasRenderingContext2D, view: ViewRect): void {
+    for (const h of this.race.hazards.list) {
+      if (!this.visible(view, h.x, h.y, h.r + 30)) continue;
+      if (h.kind === 'oil') drawOilArt(ctx, h);
+      else drawDebrisArt(ctx, h);
+    }
+  }
+
   private drawCars(ctx: CanvasRenderingContext2D, view: ViewRect, scale: number): void {
     const bridge = this.race.track.bridge;
     const high: Car[] = [];
     for (const car of this.drawOrder) {
       const p = this.interpolated(car);
-      if (!this.visible(view, p.x, p.y, 80)) continue;
+      if (!this.visible(view, p.x, p.y, 120)) continue;
       if (bridge && this.onBridge(car)) {
         high.push(car);
         continue;
@@ -587,10 +674,12 @@ export class RaceView {
     const human = this.race.humans[0]?.car;
     if (human) {
       const p = this.interpolated(human);
-      if (this.visible(view, p.x, p.y, 80) && (this.race.phase === 'countdown' || this.race.time < 5 || human.invuln > 0.3)) {
+      if (this.visible(view, p.x, p.y, 120) && (this.race.phase === 'countdown' || this.race.time < 5 || human.invuln > 0.3)) {
         const bob = Math.sin(this.time * 6) * 3;
+        const k = human.spec.length / 50;
         ctx.save();
-        ctx.translate(p.x, p.y - 44 + bob);
+        ctx.translate(p.x, p.y - human.spec.length * 0.5 - 18 * k + bob);
+        ctx.scale(k * 0.75, k * 0.75);
         ctx.fillStyle = '#ffd23f';
         ctx.strokeStyle = 'rgba(0,0,0,0.7)';
         ctx.lineWidth = 2;
@@ -619,6 +708,8 @@ export class RaceView {
       if (car === f) continue;
       // A car under a bridge is hidden by the deck, and its name would be left floating on it.
       if (this.underBridge(car)) continue;
+      // A car parked in its bay in a session is named by its garage: no tag.
+      if (car.pitStage === 'garage' || car.pitStage === 'park') continue;
       const p = this.interpolated(car);
       if (!this.visible(view, p.x, p.y, 40)) continue;
       const d = Math.hypot(p.x - f.x, p.y - f.y);
@@ -626,7 +717,7 @@ export class RaceView {
       const w = 30 * px;
       const h = 13 * px;
       const x = p.x;
-      const y = p.y - 30 * px - 8;
+      const y = p.y - car.spec.length * 0.5 - 14 * px;
       ctx.globalAlpha = 0.9 * clamp(1.6 - d / TAG_RANGE, 0, 1);
       ctx.fillStyle = 'rgba(8,10,18,0.78)';
       ctx.beginPath();
@@ -641,8 +732,9 @@ export class RaceView {
   }
 
   private drawCar(ctx: CanvasRenderingContext2D, car: Car, x: number, y: number, a: number): void {
+    const k = car.spec.length / 50;
     ctx.save();
-    ctx.translate(x + 3.5, y + 4.5);
+    ctx.translate(x + 1.7 * k, y + 2.2 * k);
     ctx.rotate(a);
     drawCarShadow(ctx);
     ctx.restore();
@@ -652,7 +744,10 @@ export class RaceView {
     ctx.rotate(a);
     const look = this.looks[car.index]!;
     if (car.invuln > 0 && Math.floor(this.time * 12) % 2 === 0) ctx.globalAlpha = 0.45;
+    // The flame of the battery boost goes under the car, so that the tail hides its root.
+    if (car.boost > 0.12 && car.pitStage === 'none') drawBoostFlame(ctx, car.spec.length, car.boost, car.overtake);
     drawCarSprite(ctx, look, car.steerVis, TYRES[car.tyre].color);
+    if (car.aero > 0.04) this.drawWings(ctx, car);
     this.drawRearLights(ctx, car);
     if (car.flash > 0) {
       ctx.fillStyle = `rgba(255,255,255,${clamp(car.flash * 5, 0, 0.7)})`;
@@ -663,12 +758,35 @@ export class RaceView {
   }
 
   /**
+   * The wings of the active aerodynamics: in X mode (low drag) the flaps of the front and the rear wing lie open, which shows as a bright
+   * slot across each, and the tips of the wings glow a little. In Z mode (high downforce) they are shut and nothing is drawn.
+   */
+  private drawWings(ctx: CanvasRenderingContext2D, car: Car): void {
+    const L = car.spec.length;
+    const W = car.spec.width;
+    const open = car.aero;
+    const u = L / 50;
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, open * 1.4);
+    ctx.fillStyle = '#c9f3ff';
+    // The rear wing's flap, on its upper edge, across the whole wing; and one on each half of the front wing.
+    ctx.fillRect(-L / 2 + 0.02 * L, -0.42 * W, 0.012 * L + u * 0.3, 0.84 * W);
+    for (const s of [-1, 1]) ctx.fillRect(L / 2 - 0.085 * L, s * 0.23 * W - 0.17 * W, 0.016 * L + u * 0.3, 0.34 * W);
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = Math.min(0.55, open * 0.7);
+    const glow = this.glowSprite();
+    for (const s of [-1, 1]) ctx.drawImage(glow, -L / 2 - 7 * u, s * 0.44 * W - 7 * u, 14 * u, 14 * u);
+    ctx.restore();
+  }
+
+  /**
    * The lamps at the back of the car. The big one in the middle is the rain light: steadily on whenever the road is wet, as on a real
    * Formula 1 car; the two small ones are the brake lights. Under the brakes they all blaze.
    */
   private drawRearLights(ctx: CanvasRenderingContext2D, car: Car): void {
     const L = car.spec.length;
     const W = car.spec.width;
+    const u = L / 50;
     const rain = this.race.weather === 'rain';
     const braking = car.braking > 0 || car.input.brake > 0.3 || (car.pitStage === 'in' && car.speed > 60);
     const tail = -L / 2;
@@ -677,24 +795,24 @@ export class RaceView {
 
     ctx.fillStyle = rain || braking ? on : off;
     ctx.beginPath();
-    ctx.roundRect(tail - 1, -2.6, 2.6, 5.2, 0.9);
+    ctx.roundRect(tail - u, -2.6 * u, 2.6 * u, 5.2 * u, 0.9 * u);
     ctx.fill();
     ctx.fillStyle = braking ? on : off;
     for (const s of [-1, 1]) {
       ctx.beginPath();
-      ctx.roundRect(tail + 0.4, s * 0.44 * W - 1.4, 1.8, 2.8, 0.6);
+      ctx.roundRect(tail + 0.4 * u, s * 0.44 * W - 1.4 * u, 1.8 * u, 2.8 * u, 0.6 * u);
       ctx.fill();
     }
     if (!rain && !braking) return;
     const glow = this.glowSprite();
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    const r = braking ? 13 : 9;
+    const r = (braking ? 13 : 9) * u;
     ctx.globalAlpha = braking ? 0.85 : 0.6;
     ctx.drawImage(glow, tail - r, -r, r * 2, r * 2);
     if (braking) {
       ctx.globalAlpha = 0.5;
-      for (const s of [-1, 1]) ctx.drawImage(glow, tail - 6, s * 0.44 * W - 6, 12, 12);
+      for (const s of [-1, 1]) ctx.drawImage(glow, tail - 6 * u, s * 0.44 * W - 6 * u, 12 * u, 12 * u);
     }
     ctx.restore();
   }

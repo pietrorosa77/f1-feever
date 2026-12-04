@@ -3,10 +3,12 @@ export interface ControlLabels {
   accel: string;
   brake: string;
   steer: string;
+  boost: string;
   pit: string;
   tyre: string;
   reset: string;
+  confirm: string;
 }
 
-export const KEYBOARD_LABELS: ControlLabels = { accel: 'W', brake: 'S', steer: 'A D', pit: 'B', tyre: 'T', reset: 'R' };
-export const PAD_LABELS: ControlLabels = { accel: 'RT', brake: 'LT', steer: 'STICK', pit: 'Y', tyre: 'X', reset: 'BACK' };
+export const KEYBOARD_LABELS: ControlLabels = { accel: 'W', brake: 'S', steer: 'A D', boost: 'SPACE', pit: 'B', tyre: 'T', reset: 'R', confirm: 'ENTER' };
+export const PAD_LABELS: ControlLabels = { accel: 'RT', brake: 'LT', steer: 'STICK', boost: 'RB', pit: 'Y', tyre: 'X', reset: 'BACK', confirm: 'A' };

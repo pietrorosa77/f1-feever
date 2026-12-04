@@ -109,6 +109,15 @@
   background: #8a37ff;
 }
 
+/* A time added for a rule broken: the stop a Grand Prix needs, not made. */
+.tag.pen {
+  background: #d8432f;
+}
+
+.pay-line.bad b {
+  color: #ff8f7a;
+}
+
 /* A word on the game pad, under the settings. */
 .pad-note {
   margin: 14px 0 0;

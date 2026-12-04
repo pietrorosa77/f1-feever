@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CALENDAR, CIRCUITS } from '../src/game/calendar';
-import { TRACK_WIDTH_ORDER, TRACK_WIDTHS } from '../src/game/data';
+import { CAR_MODEL, TRACK_WIDTH_ORDER, TRACK_WIDTHS } from '../src/game/data';
 import { MIN_SHOULDER, PIT_SHOULDER, buildCircuit, findCrossing } from '../src/game/circuit';
 import { TEAMS } from '../src/game/roster';
 import { TrackLocation, TrackPoint } from '../src/game/track';
@@ -22,7 +22,7 @@ describe('the 26 circuits', () => {
         expect(t.length, label).toBeLessThan(33000);
         for (let i = 0; i < t.n; i++) {
           const hw = t.hw[i]!;
-          expect(hw, `${label} half width ${i}`).toBeGreaterThanOrEqual(80);
+          expect(hw, `${label} half width ${i}`).toBeGreaterThanOrEqual(CAR_MODEL.width * 1.5 - 0.5);
           // The corner must be rounder than the road is wide, with room for the run-off inside it (the rule of Turbo Mayhem's tracks).
           expect(Math.abs(t.kappa[i]!), `${label} bend ${i}`).toBeLessThanOrEqual(1 / (hw + MIN_SHOULDER + 8));
           expect(t.shL[i]!, label).toBeGreaterThanOrEqual(MIN_SHOULDER - 0.5);
@@ -59,30 +59,51 @@ describe('the 26 circuits', () => {
   it('puts all 22 cars on the road on a straight grid, with a pit lane beside the start straight', () => {
     const loc = new TrackLocation();
     for (const event of CIRCUITS) {
-      const t = buildCircuit(event, 'wide');
+      const t = buildCircuit(event, 'normal');
       const label = event.venue;
       for (let k = 0; k < 22; k++) {
         const g = t.gridSlot(k);
         t.locate(g.x, g.y, -1, loc);
         expect(Math.abs(loc.lateral), `${label} slot ${k}`).toBeLessThan(loc.hw * 0.5);
+        // Two columns, and a car's length and more between the rows.
+        if (k >= 2) {
+          const before = t.gridSlot(k - 2);
+          expect(Math.hypot(g.x - before.x, g.y - before.y), `${label} slot ${k} behind slot ${k - 2}`).toBeGreaterThan(CAR_MODEL.length * 0.95);
+        }
       }
       let worst = 0;
       for (let i = 0; i < t.n; i++) {
         const u = t.s[i]! > t.length / 2 ? t.s[i]! - t.length : t.s[i]!;
-        if (u > -900 && u < 100) worst = Math.max(worst, Math.abs(t.kappa[i]!));
+        if (u > -1600 && u < 100) worst = Math.max(worst, Math.abs(t.kappa[i]!));
       }
-      expect(worst, `${label} curvature behind the line`).toBeLessThan(1 / 200);
+      expect(worst, `${label} curvature behind the line`).toBeLessThan(1 / 190);
       const pit = t.pit!;
       expect(pit.boxes).toHaveLength(TEAMS.length);
-      expect(pit.laneOffset + pit.laneWidth / 2).toBeLessThan(pit.boxOffset);
-      // The barrier on the pit side lets the boxes in, all along the lane.
+      // The lane runs along the start straight and ends past the line, so that a lap that starts in the pits has a line to come to.
+      expect(pit.entry, label).toBeLessThan(0);
+      expect(pit.exit, label).toBeGreaterThan(0);
+      // From the road outwards: the fast lane, then a band a car's length deep that holds the working lane (with the boxes) and the bays.
+      const bandStart = pit.laneOffset + pit.laneWidth / 2;
+      expect(pit.laneOffset - pit.laneWidth / 2, label).toBeGreaterThan(0);
+      expect(pit.boxOffset - pit.workWidth / 2, label).toBeGreaterThanOrEqual(bandStart - 0.01);
+      expect(pit.bayOffset - pit.bayDepth / 2, label).toBeGreaterThanOrEqual(bandStart - 0.01);
+      expect(pit.boxOffset + pit.workWidth / 2, label).toBeLessThanOrEqual(pit.bayOffset + pit.bayDepth / 2 + 0.01);
+      expect(pit.laneWidth, label).toBeGreaterThan(CAR_MODEL.width);
+      expect(pit.workWidth, label).toBeGreaterThan(CAR_MODEL.width);
+      expect(pit.bayDepth, label).toBeGreaterThan(CAR_MODEL.length);
+      // Two bays for a team, side by side, each wider than a car; and the whole row of boxes fits the lane.
+      expect(pit.bayWidth, label).toBeGreaterThan(CAR_MODEL.width);
+      expect(pit.boxes[1]! - pit.boxes[0]!, label).toBeGreaterThanOrEqual(pit.bayWidth * 2);
+      expect(pit.boxes[0]! - pit.bayWidth, label).toBeGreaterThan(pit.entry);
+      expect(pit.boxes.at(-1)! + pit.bayWidth + 80, label).toBeLessThan(pit.exit);
+      // The barrier on the pit side lets the bays in, all along the lane.
       const pt = new TrackPoint();
       for (let u = pit.entry; u <= pit.exit; u += 20) {
         t.pointAt(((u % t.length) + t.length) % t.length, pt);
         const room = pit.side === 1 ? pt.shL : pt.shR;
-        expect(room, `${label} pit room at ${u}`).toBeGreaterThanOrEqual(pit.boxOffset + 22);
+        expect(room, `${label} pit room at ${u}`).toBeGreaterThanOrEqual(pit.bayOffset + pit.bayDepth / 2);
       }
-      expect(PIT_SHOULDER).toBeGreaterThan(pit.boxOffset);
+      expect(PIT_SHOULDER).toBeGreaterThanOrEqual(pit.bayOffset + pit.bayDepth / 2);
     }
   });
 

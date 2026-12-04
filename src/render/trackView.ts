@@ -1,11 +1,11 @@
-import { THEMES, type Theme } from '../game/data';
-import { Track, TrackPoint, type SceneryItem } from '../game/track';
+import { CAR_MODEL, THEMES, type Theme } from '../game/data';
+import { Track, TrackPoint, bayStation, type SceneryItem } from '../game/track';
 import { shade } from './color';
 import { getSceneryArt } from './scenery';
 import { paintTrails, type Trail } from './skidMarks';
 import { makeNoiseTile, rgba } from './sprites';
 import { TileCache, type TileRequest } from './tileCache';
-import { BARRIER_WIDTH, TrackGeometry, overlaps, type Box, type CurbRun, type Run } from './trackGeometry';
+import { BARRIER_WIDTH, DETAIL, TrackGeometry, overlaps, type Box, type CurbRun, type Run } from './trackGeometry';
 import { TEAMS } from '../game/roster';
 
 export interface ViewRect {
@@ -20,8 +20,8 @@ const CELL = 320;
 const MAX_MINIMAPS = 6;
 const ROTATES = new Set(['building', 'flowers', 'stand']);
 const TALL = new Set(['tree', 'palm', 'building']);
-/** The centre line is dashed 34 long with a gap of 40. */
-const CENTER_DASH = [34, 40];
+/** The centre line is dashed 34 long with a gap of 40 (at the size of the cars of Turbo Mayhem). */
+const CENTER_DASH = [34 * DETAIL, 40 * DETAIL];
 
 /** A theme under the rain: the same place, darker and duller, as a wet road and wet grass are. */
 function wetTheme(t: Theme): Theme {
@@ -40,6 +40,7 @@ function wetTheme(t: Theme): Theme {
 export class TrackView {
   readonly track: Track;
   readonly theme: Theme;
+  private readonly session: boolean;
 
   /** Whole centerline, used by the minimap. */
   readonly outline: Path2D;
@@ -57,9 +58,10 @@ export class TrackView {
   private readonly pitArea: Box | null;
   private readonly bridgeArea: Box | null;
 
-  /** `atlases`: how many tile canvases the cache may use. Several viewports drawing at once need more of them. */
-  constructor(track: Track, wet = false, atlases = 2) {
+  /** `atlases`: how many tile canvases the cache may use. Several viewports drawing at once need more of them. `session`: a qualifying session, whose pit lane has bays where a race's has boxes. */
+  constructor(track: Track, wet = false, atlases = 2, session = false) {
     this.track = track;
+    this.session = session;
     this.theme = wet ? wetTheme(THEMES[track.theme]) : THEMES[track.theme];
     this.tileCache = new TileCache((ctx, view, ppu) => this.draw(ctx, view, ppu), atlases);
     this.geometry = new TrackGeometry(track);
@@ -79,7 +81,7 @@ export class TrackView {
       else this.cells.set(key, [item]);
     }
     track.pointAt(0, this.startPoint);
-    this.pitArea = track.pit ? this.areaOf(track.pit.entry - 60, track.pit.exit + 60, 330) : null;
+    this.pitArea = track.pit ? this.areaOf(track.pit.entry - 60, track.pit.exit + 60, 380) : null;
     this.bridgeArea = track.bridge ? this.areaOf(track.bridge.over - track.bridge.half, track.bridge.over + track.bridge.half, 120) : null;
   }
 
@@ -191,7 +193,7 @@ export class TrackView {
     if (runs.length) {
       const track = this.track;
       const hw = (i: number): number => track.hw[i % track.n]!;
-      const edge = (i: number): number => hw(i) - 5;
+      const edge = (i: number): number => hw(i) - 5 * DETAIL;
       ctx.fillStyle = pat.shoulder;
       ctx.fill(this.ribbon(runs, (i) => hw(i) + track.shL[i % track.n]!, (i) => hw(i) + track.shR[i % track.n]!), 'evenodd');
       ctx.fillStyle = pat.road;
@@ -203,19 +205,19 @@ export class TrackView {
       ctx.lineJoin = 'round';
       ctx.lineCap = 'butt';
       ctx.strokeStyle = 'rgba(0,0,0,0.22)';
-      ctx.lineWidth = 12;
+      ctx.lineWidth = 12 * DETAIL;
       ctx.stroke(edgeL);
       ctx.stroke(edgeR);
 
       this.drawCurbs(ctx, view);
 
       ctx.strokeStyle = rgba(t.edgeLine.startsWith('#') ? t.edgeLine : '#ffffff', 0.85);
-      ctx.lineWidth = Math.max(4, 2.2 * px);
+      ctx.lineWidth = Math.max(4 * DETAIL, 2.2 * px);
       ctx.stroke(edgeL);
       ctx.stroke(edgeR);
 
       ctx.strokeStyle = rgba(t.centerLine, 0.75);
-      ctx.lineWidth = 4;
+      ctx.lineWidth = 4 * DETAIL;
       ctx.setLineDash(CENTER_DASH);
       // Each run counts its dashes from where it would be in the whole loop, so they line up from tile to tile.
       const period = CENTER_DASH[0]! + CENTER_DASH[1]!;
@@ -232,78 +234,112 @@ export class TrackView {
     if (this.pitArea && overlaps(this.pitArea, view)) this.drawGarages(ctx);
   }
 
-  /** The lane beside the start straight: asphalt that eases in from the road and out again, with a box marked for each team. */
+  /**
+   * The pit lane beside the start straight: asphalt that eases in from the road and out again. Next to the road is the fast lane, and
+   * beside it a band as deep as a car is long. In a race that is the working lane, with a box marked in it for each team; in a session
+   * it is where the cars wait, in a bay marked for each driver.
+   */
   private drawPitLane(ctx: CanvasRenderingContext2D): void {
     const pit = this.track.pit!;
-    const t = this.theme;
     const p = this.scratch;
     const step = 20;
-    const lane = (u: number, side: number): number => {
+    const inner = pit.laneOffset - pit.laneWidth / 2;
+    const split = pit.laneOffset + pit.laneWidth / 2;
+    const outer = pit.bayOffset + pit.bayDepth / 2;
+    // A line of the lane, `off` from the edge of the road where the lane is whole, brought in to the road where it begins and ends.
+    const line = (u: number, off: number): [number, number] => {
       this.track.pointAt(u, p);
       const fade = Math.min(1, Math.max(0, Math.min((u - pit.entry) / 240, (pit.exit - u) / 240)));
       const e = fade * fade * (3 - 2 * fade);
-      return pit.side * (p.hw + pit.laneOffset + side * e * (pit.laneWidth / 2));
+      const d = pit.side * (p.hw + off * e);
+      return [p.x + p.nx * d, p.y + p.ny * d];
     };
-    const strip = new Path2D();
-    const edgeA = new Path2D();
-    const edgeB = new Path2D();
-    const pts = (side: number, target: Path2D, move: boolean): void => {
+    const along = (off: number): Path2D => {
+      const path = new Path2D();
       for (let u = pit.entry; u <= pit.exit; u += step) {
-        const d = lane(u, side);
-        const x = p.x + p.nx * d;
-        const y = p.y + p.ny * d;
-        if (u === pit.entry && move) target.moveTo(x, y);
-        else target.lineTo(x, y);
+        const [x, y] = line(u, off);
+        if (u === pit.entry) path.moveTo(x, y);
+        else path.lineTo(x, y);
       }
+      return path;
     };
-    pts(-1, strip, true);
+    const strip = along(inner);
     for (let u = pit.exit; u >= pit.entry; u -= step) {
-      const d = lane(u, 1);
-      strip.lineTo(p.x + p.nx * d, p.y + p.ny * d);
+      const [x, y] = line(u, outer);
+      strip.lineTo(x, y);
     }
     strip.closePath();
-    ctx.fillStyle = shade(t.road, 0.08);
+    // The asphalt of the road, a little lighter, so that the lane looks laid with the same stuff.
+    ctx.fillStyle = this.ensurePatterns(ctx).road;
     ctx.fill(strip);
-    ctx.lineWidth = 2;
+    ctx.fillStyle = 'rgba(255,255,255,0.06)';
+    ctx.fill(strip);
+    ctx.lineWidth = 2.4 * DETAIL;
     ctx.lineJoin = 'round';
     ctx.strokeStyle = 'rgba(255,255,255,0.8)';
-    pts(-1, edgeA, true);
-    pts(1, edgeB, true);
-    ctx.stroke(edgeA);
-    ctx.setLineDash([16, 14]);
+    ctx.stroke(along(inner));
+    ctx.setLineDash([16 * DETAIL, 14 * DETAIL]);
     ctx.strokeStyle = '#ffd23f';
-    ctx.stroke(edgeB);
+    ctx.stroke(along(split));
     ctx.setLineDash([]);
-    // The boxes: a team's colour on the ground beside the lane, with a place for each of its two cars.
-    TEAMS.forEach((team, i) => {
-      const u = pit.boxes[i]!;
+
+    // Where the cars stand, in a team's colour: in a race a box in the working lane; in a session a bay for each of its two drivers.
+    const stand = (u: number, off: number, draw: () => void): void => {
       this.track.pointAt(u, p);
+      const d = pit.side * (p.hw + off);
       ctx.save();
-      ctx.translate(p.x + p.nx * pit.side * (p.hw + pit.boxOffset), p.y + p.ny * pit.side * (p.hw + pit.boxOffset));
+      ctx.translate(p.x + p.nx * d, p.y + p.ny * d);
       ctx.rotate(p.angle);
-      ctx.fillStyle = rgba(team.livery.primary, 0.5);
-      ctx.fillRect(-42, -15, 84, 30);
-      ctx.strokeStyle = 'rgba(255,255,255,0.8)';
-      ctx.lineWidth = 1.6;
-      ctx.strokeRect(-42, -15, 84, 30);
-      ctx.beginPath();
-      ctx.moveTo(0, -15);
-      ctx.lineTo(0, 15);
-      ctx.stroke();
+      draw();
       ctx.restore();
+    };
+    TEAMS.forEach((team, i) => {
+      const primary = team.livery.primary;
+      if (!this.session) {
+        const w = pit.bayWidth * 2 - 6;
+        const h = pit.workWidth - 4;
+        stand(pit.boxes[i]!, pit.boxOffset, () => {
+          ctx.fillStyle = rgba(primary, 0.3);
+          ctx.fillRect(-w / 2, -h / 2, w, h);
+          // The stop line, across the front of the box: the car stops with its nose on it.
+          ctx.fillStyle = rgba(primary, 0.95);
+          ctx.fillRect(w / 2 - 5 * DETAIL, -h / 2, 5 * DETAIL, h);
+          ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+          ctx.lineWidth = 1.6 * DETAIL;
+          ctx.strokeRect(-w / 2, -h / 2, w, h);
+        });
+        return;
+      }
+      for (const second of [-1, 1] as const) {
+        const w = pit.bayWidth - 4;
+        const h = pit.bayDepth - 2;
+        // The nose of a car in a bay is toward the road: that edge (in the frame of the lane, +y is to the right of the way it goes).
+        const nose = pit.side === 1 ? h / 2 - 6 : -h / 2;
+        stand(bayStation(pit, i, second), pit.bayOffset, () => {
+          ctx.fillStyle = rgba(primary, 0.13);
+          ctx.fillRect(-w / 2, -h / 2, w, h);
+          ctx.fillStyle = rgba(primary, 0.95);
+          ctx.fillRect(-w / 2, nose, w, 6);
+          ctx.strokeStyle = 'rgba(255,255,255,0.7)';
+          ctx.lineWidth = 1.6 * DETAIL;
+          ctx.strokeRect(-w / 2, -h / 2, w, h);
+        });
+      }
     });
   }
 
-  /** The garages behind the pit wall: a long low building with a door in each team's colour, behind the barrier. */
+  /** The garages behind the pit wall: a long low building with two doors for each team, in the team's colour, behind the barrier. */
   private drawGarages(ctx: CanvasRenderingContext2D): void {
     const pit = this.track.pit!;
+    if (pit.garage <= 0) return;
     const p = this.scratch;
     const t = this.track;
-    const a = pit.entry + 80;
-    const b = pit.exit - 80;
-    const edge = (u: number, depth: number): [number, number] => {
+    const depth = pit.garage;
+    const a = pit.boxes[0]! - pit.bayWidth - 30;
+    const b = pit.boxes[pit.boxes.length - 1]! + pit.bayWidth + 30;
+    const edge = (u: number, away: number): [number, number] => {
       t.pointAt(u, p);
-      const reach = p.hw + (pit.side === 1 ? p.shL : p.shR) + BARRIER_WIDTH / 2 + 12 + depth;
+      const reach = p.hw + (pit.side === 1 ? p.shL : p.shR) + BARRIER_WIDTH / 2 + 12 + away;
       return [p.x + p.nx * pit.side * reach, p.y + p.ny * pit.side * reach];
     };
     const ribbon = (d0: number, d1: number): Path2D => {
@@ -323,26 +359,28 @@ export class TrackView {
     ctx.save();
     ctx.translate(7, 10);
     ctx.fillStyle = 'rgba(0,0,0,0.3)';
-    ctx.fill(ribbon(0, 96));
+    ctx.fill(ribbon(0, depth));
     ctx.restore();
     ctx.fillStyle = '#7f8792';
-    ctx.fill(ribbon(0, 96));
+    ctx.fill(ribbon(0, depth));
     ctx.fillStyle = '#a7aeb8';
-    ctx.fill(ribbon(14, 82));
+    ctx.fill(ribbon(14, depth - 14));
     ctx.fillStyle = '#4b525c';
-    ctx.fill(ribbon(0, 12));
+    ctx.fill(ribbon(0, 14));
+    // A door in front of each car's bay, painted on the front of the building (in the frame of the lane, +y is to the right).
+    const door = pit.side === 1 ? -14 : 0;
     TEAMS.forEach((team, i) => {
-      const u = pit.boxes[i]!;
-      for (const side of [-1, 1]) {
-        const c = edge(u + side * 27, 0);
-        t.pointAt(u + side * 27, p);
+      for (const second of [-1, 1] as const) {
+        const u = bayStation(pit, i, second);
+        const c = edge(u, 0);
+        t.pointAt(u, p);
         ctx.save();
         ctx.translate(c[0], c[1]);
         ctx.rotate(p.angle);
         ctx.fillStyle = team.livery.primary;
-        ctx.fillRect(-23, pit.side === 1 ? -1 : -10, 46, 11);
+        ctx.fillRect(-pit.bayWidth / 2 + 5, door, pit.bayWidth - 10, 14);
         ctx.fillStyle = 'rgba(255,255,255,0.3)';
-        ctx.fillRect(-23, pit.side === 1 ? -1 : -10, 46, 2);
+        ctx.fillRect(-pit.bayWidth / 2 + 5, door, pit.bayWidth - 10, 2);
         ctx.restore();
       }
     });
@@ -414,11 +452,11 @@ export class TrackView {
     const t = this.theme;
     ctx.lineJoin = 'round';
     ctx.lineCap = 'butt';
-    ctx.lineWidth = 11;
+    ctx.lineWidth = 11 * DETAIL;
     ctx.strokeStyle = t.curbA;
     ctx.stroke(path);
     // The stripes start again at the start of every curb, as they always have.
-    ctx.setLineDash([15, 15]);
+    ctx.setLineDash([15 * DETAIL, 15 * DETAIL]);
     ctx.strokeStyle = t.curbB;
     ctx.stroke(path);
     ctx.setLineDash([]);
@@ -478,7 +516,7 @@ export class TrackView {
     ctx.save();
     ctx.translate(p.x, p.y);
     ctx.rotate(p.angle);
-    const rows = Math.max(8, Math.round((p.hw * 2) / 12));
+    const rows = Math.max(8, Math.round((p.hw * 2) / (12 * DETAIL)));
     const cell = (p.hw * 2) / rows;
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < 2; c++) {
@@ -488,7 +526,11 @@ export class TrackView {
     }
     ctx.restore();
 
-    ctx.lineWidth = 2.4;
+    // The box of each place on the grid: a line behind the car and a tick at each corner.
+    const long = CAR_MODEL.length * 0.52;
+    const wide = CAR_MODEL.width * 0.56;
+    const tick = CAR_MODEL.width * 0.35;
+    ctx.lineWidth = 2.4 * DETAIL;
     ctx.strokeStyle = 'rgba(255,255,255,0.55)';
     for (let k = 0; k < 22; k++) {
       const g = this.track.gridSlot(k);
@@ -496,16 +538,16 @@ export class TrackView {
       ctx.translate(g.x, g.y);
       ctx.rotate(g.angle);
       ctx.beginPath();
-      ctx.moveTo(-26, -16);
-      ctx.lineTo(-26, 16);
-      ctx.moveTo(-26, -16);
-      ctx.lineTo(-18, -16);
-      ctx.moveTo(-26, 16);
-      ctx.lineTo(-18, 16);
-      ctx.moveTo(26, -16);
-      ctx.lineTo(26, -8);
-      ctx.moveTo(26, 16);
-      ctx.lineTo(26, 8);
+      ctx.moveTo(-long, -wide);
+      ctx.lineTo(-long, wide);
+      ctx.moveTo(-long, -wide);
+      ctx.lineTo(-long + tick, -wide);
+      ctx.moveTo(-long, wide);
+      ctx.lineTo(-long + tick, wide);
+      ctx.moveTo(long, -wide);
+      ctx.lineTo(long, -wide + tick * 0.6);
+      ctx.moveTo(long, wide);
+      ctx.lineTo(long, wide - tick * 0.6);
       ctx.stroke();
       ctx.restore();
     }
@@ -552,26 +594,26 @@ export class TrackView {
     switch (t.barrier) {
       case 'tires':
         both(BARRIER_WIDTH, '#17171b');
-        both(10, '#383840', [9, 5]);
-        both(3, t.barrierColors[1], [14, 22]);
+        both(10 * DETAIL, '#383840', [9 * DETAIL, 5 * DETAIL]);
+        both(3 * DETAIL, t.barrierColors[1], [14 * DETAIL, 22 * DETAIL]);
         break;
       case 'concrete':
         both(BARRIER_WIDTH, t.barrierColors[0]);
-        both(BARRIER_WIDTH, t.barrierColors[1], [26, 26]);
-        both(3, 'rgba(255,255,255,0.45)');
+        both(BARRIER_WIDTH, t.barrierColors[1], [26 * DETAIL, 26 * DETAIL]);
+        both(3 * DETAIL, 'rgba(255,255,255,0.45)');
         break;
       case 'fence':
-        both(5, t.barrierColors[0]);
-        both(13, '#46301a', [4, 30]);
-        both(2, t.barrierColors[1]);
+        both(5 * DETAIL, t.barrierColors[0]);
+        both(13 * DETAIL, '#46301a', [4 * DETAIL, 30 * DETAIL]);
+        both(2 * DETAIL, t.barrierColors[1]);
         break;
       case 'snow':
-        both(BARRIER_WIDTH + 6, t.barrierColors[1]);
-        both(BARRIER_WIDTH + 2, t.barrierColors[0]);
+        both(BARRIER_WIDTH + 6 * DETAIL, t.barrierColors[1]);
+        both(BARRIER_WIDTH + 2 * DETAIL, t.barrierColors[0]);
         break;
       case 'rock':
-        both(BARRIER_WIDTH + 2, t.barrierColors[0]);
-        both(3, rgba(t.barrierColors[1], 0.75), [18, 9]);
+        both(BARRIER_WIDTH + 2 * DETAIL, t.barrierColors[0]);
+        both(3 * DETAIL, rgba(t.barrierColors[1], 0.75), [18 * DETAIL, 9 * DETAIL]);
         break;
     }
     ctx.setLineDash([]);

@@ -17,7 +17,7 @@ import {
 } from '../game/data';
 import { ROUNDS } from '../game/championship';
 import { TEAMS, teamOf, type Team } from '../game/roster';
-import { TIME_CHOICES, WEATHER_CHOICES, type RaceSettings } from '../game/session';
+import { TIME_CHOICES, WEATHER_CHOICES, QUALIFYING_CHOICES, type RaceSettings } from '../game/session';
 import { drawTrackPreview } from '../render/preview';
 import { carPreviewUrl, helmetUrl, lookOf } from '../render/sprites';
 import { append, clear, h } from './dom';
@@ -43,6 +43,10 @@ const WEATHER_TEXT = {
   auto: ['AUTO', 'the usual weather of each circuit: some races are wet'],
   dry: ['DRY', 'a dry road at every race'],
   rain: ['RAIN', 'a wet road: less grip, the cars slide and the rain lights are on'],
+} as const;
+const QUALI_TEXT = {
+  full: ['FULL SESSION', 'five minutes to set a lap: the grid is made from the times'],
+  skip: ['SKIP', 'the grid is made from the pace of the cars'],
 } as const;
 
 export function createSetupScreen(app: AppApi, startMode: SetupMode): Screen {
@@ -137,11 +141,20 @@ export function createSetupScreen(app: AppApi, startMode: SetupMode): Screen {
   );
   const lapsSel: Selector = selector(
     'LAPS',
-    () => [h('strong', null, `${race.laps} ${race.laps === 1 ? 'LAP' : 'LAPS'}`), h('small', null, mode === 'season' ? 'in every Grand Prix' : 'a sprint or a long race')],
+    () => [h('strong', null, `${race.laps} ${race.laps === 1 ? 'LAP' : 'LAPS'}`), h('small', null, race.laps >= 2 ? 'a pit stop for tyres is compulsory' : 'a sprint: no stop needed')],
     (d) => {
       const choices: readonly number[] = LAP_CHOICES;
       race.laps = choices[wrap(Math.max(0, choices.indexOf(race.laps)), d, choices.length)]!;
       lapsSel.refresh();
+      app.sfx('move');
+    },
+  );
+  const qualiSel: Selector = selector(
+    'QUALIFYING',
+    () => [h('strong', null, QUALI_TEXT[race.qualifying][0]), h('small', null, QUALI_TEXT[race.qualifying][1])],
+    (d) => {
+      race.qualifying = QUALIFYING_CHOICES[wrap(QUALIFYING_CHOICES.indexOf(race.qualifying), d, QUALIFYING_CHOICES.length)]!;
+      qualiSel.refresh();
       app.sfx('move');
     },
   );
@@ -262,6 +275,7 @@ export function createSetupScreen(app: AppApi, startMode: SetupMode): Screen {
   /** The row that only matters in a quick race. */
   const circuitItem = menu.add({ el: circuitSel.el, ...arrows(circuitSel) });
   menu.add({ el: lapsSel.el, ...arrows(lapsSel) });
+  menu.add({ el: qualiSel.el, ...arrows(qualiSel) });
   menu.add({ el: diffSel.el, ...arrows(diffSel) });
   menu.add({ el: timeSel.el, ...arrows(timeSel) });
   menu.add({ el: weatherSel.el, ...arrows(weatherSel) });
@@ -282,7 +296,7 @@ export function createSetupScreen(app: AppApi, startMode: SetupMode): Screen {
     circuitSel.el.style.display = quick ? '' : 'none';
     trackCard.style.display = quick ? '' : 'none';
     seasonNote.style.display = quick ? 'none' : '';
-    for (const sel of [modeSel, teamSel, driverSel, circuitSel, lapsSel, diffSel, timeSel, weatherSel, widthSel, tyreSel, wingSel, springSel]) sel.refresh();
+    for (const sel of [modeSel, teamSel, driverSel, circuitSel, lapsSel, qualiSel, diffSel, timeSel, weatherSel, widthSel, tyreSel, wingSel, springSel]) sel.refresh();
     refreshCar();
     if (quick) refreshTrack();
   };
@@ -307,6 +321,7 @@ export function createSetupScreen(app: AppApi, startMode: SetupMode): Screen {
           driverSel.el,
           circuitSel.el,
           lapsSel.el,
+          qualiSel.el,
           diffSel.el,
           timeSel.el,
           weatherSel.el,

@@ -2,7 +2,7 @@ import { clamp } from '../core/math';
 import type { Rect, TouchInput, TouchLayout } from '../core/touch';
 import type { Car } from '../game/car';
 import { TYRES } from '../game/data';
-import { PIT_COLOR, drawTyre, outlined, panel, text, textWidth, type HudState } from './hud';
+import { PIT_COLOR, BOOST_COLOR, DASH_HEIGHT, drawTyre, outlined, panel, text, textWidth, type HudState } from './hud';
 
 /** What the controls are drawn from: where they are (in CSS pixels), how big a CSS pixel is on the canvas, and which fingers are down. */
 export interface TouchView {
@@ -32,8 +32,11 @@ export function drawTouchControls(ctx: CanvasRenderingContext2D, s: HudState, v:
       case 'brake':
         if (driving) drawBrakeButton(ctx, b.rect, pressed);
         break;
+      case 'boost':
+        if (driving) drawBoostButton(ctx, b.rect, car, pressed);
+        break;
       case 'pit':
-        if (driving) drawPitButton(ctx, b.rect, car, pressed, s.time);
+        if (driving) drawPitButton(ctx, b.rect, car, pressed, s.time, s.race.kind === 'qualifying');
         break;
       case 'tyre':
         if (driving) drawTyreButton(ctx, b.rect, car, pressed);
@@ -45,7 +48,7 @@ export function drawTouchControls(ctx: CanvasRenderingContext2D, s: HudState, v:
         drawResetButton(ctx, b.rect, pressed);
         break;
       case 'skip':
-        drawLabelButton(ctx, b.rect, 'RESULTS  ▶', pressed, true);
+        drawLabelButton(ctx, b.rect, s.race.kind === 'qualifying' ? (s.endAsked ? 'SURE?  ▶' : 'END SESSION') : 'RESULTS  ▶', pressed, true);
         break;
     }
   }
@@ -91,22 +94,51 @@ function drawBrakeButton(ctx: CanvasRenderingContext2D, r: Rect, pressed: boolea
   text(ctx, 'REVERSE', cx, r.y + u * 0.86, u * 0.12, 'rgba(255,255,255,0.6)', 'center', '700');
 }
 
-function drawPitButton(ctx: CanvasRenderingContext2D, r: Rect, car: Car, pressed: boolean, time: number): void {
+/** The battery boost: a bolt over the word, and the charge left in the battery as a bar under it. */
+function drawBoostButton(ctx: CanvasRenderingContext2D, r: Rect, car: Car, pressed: boolean): void {
+  const hot = car.overtake ? '#d68cff' : BOOST_COLOR;
+  body(ctx, r, pressed, false, hot);
+  const cx = r.x + r.w / 2;
+  const u = r.h;
+  ctx.fillStyle = pressed ? hot : 'rgba(255,255,255,0.85)';
+  ctx.beginPath();
+  ctx.moveTo(cx + u * 0.04, r.y + u * 0.12);
+  ctx.lineTo(cx - u * 0.13, r.y + u * 0.38);
+  ctx.lineTo(cx - u * 0.01, r.y + u * 0.38);
+  ctx.lineTo(cx - u * 0.06, r.y + u * 0.58);
+  ctx.lineTo(cx + u * 0.14, r.y + u * 0.3);
+  ctx.lineTo(cx + u * 0.02, r.y + u * 0.3);
+  ctx.closePath();
+  ctx.fill();
+  text(ctx, car.overtake ? 'OVERTAKE' : 'BOOST', cx, r.y + u * 0.74, u * (car.overtake ? 0.15 : 0.19), '#ffffff', 'center', '900');
+  ctx.fillStyle = 'rgba(255,255,255,0.18)';
+  ctx.beginPath();
+  ctx.roundRect(r.x + u * 0.16, r.y + u * 0.84, u * 0.68, u * 0.07, u * 0.035);
+  ctx.fill();
+  ctx.fillStyle = car.ers < 0.15 ? '#ff5a4a' : hot;
+  ctx.beginPath();
+  ctx.roundRect(r.x + u * 0.16, r.y + u * 0.84, Math.max(u * 0.07, u * 0.68 * clamp(car.ers, 0, 1)), u * 0.07, u * 0.035);
+  ctx.fill();
+}
+
+function drawPitButton(ctx: CanvasRenderingContext2D, r: Rect, car: Car, pressed: boolean, time: number, session: boolean): void {
   const stage = car.pitStage;
-  const hot = car.pitWant || stage !== 'none';
+  const parked = stage === 'garage';
+  const hot = car.pitWant || (stage !== 'none' && !parked);
   body(ctx, r, pressed || hot, false, PIT_COLOR);
   const cx = r.x + r.w / 2;
   const u = r.w;
-  text(ctx, 'PIT', cx, r.y + u * 0.3, u * 0.2, hot ? PIT_COLOR : 'rgba(255,255,255,0.85)', 'center', '900');
+  text(ctx, session ? (parked ? 'GO' : 'PIT') : 'PIT', cx, r.y + u * 0.3, u * 0.2, hot ? PIT_COLOR : 'rgba(255,255,255,0.85)', 'center', '900');
   const blink = car.pitWant && stage === 'none' && Math.floor(time * 3) % 2 === 0;
   // A pit board: what the pit wall says (the call, or the seconds the stop has left).
-  ctx.fillStyle = hot ? (blink ? 'rgba(255,178,26,0.5)' : PIT_COLOR) : 'rgba(255,255,255,0.18)';
+  ctx.fillStyle = hot ? (blink ? 'rgba(255,178,26,0.5)' : PIT_COLOR) : parked ? 'rgba(125,255,154,0.85)' : 'rgba(255,255,255,0.18)';
   ctx.beginPath();
   ctx.roundRect(cx - u * 0.3, r.y + u * 0.38, u * 0.6, u * 0.3, u * 0.06);
   ctx.fill();
-  const label = stage === 'service' ? car.pitTime.toFixed(1) : stage !== 'none' ? 'GO' : car.pitWant ? 'BOX' : 'STOP';
-  text(ctx, label, cx, r.y + u * 0.6, u * 0.2, hot ? '#2a1700' : '#ffffff', 'center', '900');
-  text(ctx, stage === 'none' ? (car.pitWant ? 'tap: cancel' : 'tap: call') : 'in the pits', cx, r.y + u * 0.88, u * 0.12, 'rgba(255,255,255,0.6)', 'center', '700');
+  const label = stage === 'service' ? car.pitTime.toFixed(1) : parked ? 'OUT' : stage !== 'none' ? 'GO' : car.pitWant ? 'BOX' : session ? 'IN' : 'STOP';
+  text(ctx, label, cx, r.y + u * 0.6, u * 0.2, hot || parked ? '#2a1700' : '#ffffff', 'center', '900');
+  const note = parked ? 'tap: leave' : stage === 'none' ? (car.pitWant ? 'tap: cancel' : 'tap: call') : 'in the pits';
+  text(ctx, note, cx, r.y + u * 0.88, u * 0.12, 'rgba(255,255,255,0.6)', 'center', '700');
 }
 
 function drawTyreButton(ctx: CanvasRenderingContext2D, r: Rect, car: Car, pressed: boolean): void {
@@ -214,13 +246,13 @@ function drawStrip(ctx: CanvasRenderingContext2D, layout: TouchLayout, pressed: 
   ctx.stroke();
 }
 
-const HINT_LINES = ['SLIDE  ALONG  THE  BAR  TO  STEER', 'THE  CAR  GOES  BY  ITSELF', 'HOLD  BRAKE  TO  SLOW  DOWN'];
+const HINT_LINES = ['SLIDE  ALONG  THE  BAR  TO  STEER', 'THE  CAR  GOES  BY  ITSELF', 'HOLD  BRAKE  TO  SLOW  DOWN', 'HOLD  BOOST  FOR  BATTERY  POWER'];
 
 /** A few words for the first seconds of a race, where the controls are: above the speedometer, between the two thumbs. */
 function drawHints(ctx: CanvasRenderingContext2D, layout: TouchLayout): void {
   const { steer, unit, width, height, k, speedo } = layout;
   const portrait = height > width * 1.05;
-  const holds = layout.buttons.filter((b) => b.id === 'brake' || b.id === 'pit' || b.id === 'tyre');
+  const holds = layout.buttons.filter((b) => b.id === 'brake' || b.id === 'boost' || b.id === 'pit' || b.id === 'tyre');
   const left = Math.min(...holds.map((b) => b.rect.x));
   const top = Math.min(...holds.map((b) => b.rect.y));
   // Sideways the room is between the strip and the buttons, above the speedometer and the badges that stand on it. Upright it is above
@@ -228,7 +260,7 @@ function drawHints(ctx: CanvasRenderingContext2D, layout: TouchLayout): void {
   const cx = portrait ? width / 2 : (steer.x + steer.w + left) / 2;
   const room = portrait ? width - unit * 0.6 : left - (steer.x + steer.w) - unit * 0.3;
   const besideButtons = portrait && speedo.bottom > top;
-  const low = (besideButtons ? top : speedo.bottom - 162 * k) - unit * 0.3;
+  const low = (besideButtons ? top : speedo.bottom - (DASH_HEIGHT + 34) * k) - unit * 0.3;
   // On a small screen the words are made smaller to fit, rather than run under the buttons.
   let size = unit * 0.22;
   const widest = Math.max(...HINT_LINES.map((line) => textWidth(ctx, line, size)));

@@ -1,5 +1,6 @@
 import { clamp } from '../core/math';
-import { CAR_MODEL, TYRES, type Setup, type TyreId, type Weather } from './data';
+import { AERO, CAR_INERTIA, CAR_MODEL, DRAFT, ERS, TYRES, type Setup, type TyreId, type Weather } from './data';
+import type { QualiState } from './qualifying';
 import type { Entry } from './roster';
 import { TrackLocation } from './track';
 import { TUNING } from './tuning';
@@ -22,6 +23,8 @@ export interface CarSpec {
   accel: number;
   brake: number;
   grip: number;
+  /** The grip the car has with its wings closed (the corner mode): what a corner can count on, however the wings are right now. */
+  gripClosed: number;
   steer: number;
   maxHp: number;
   offroadFactor: number;
@@ -37,10 +40,11 @@ const rate = (r: number, step: number): number => 1 + step * (r - 4);
 
 export function buildSpec(entry: Entry, setup: Setup): CarSpec {
   const m = CAR_MODEL;
-  const [speed, accel, grip, tough] = entry.team.ratings;
+  const [speed, accel, grip4, tough] = entry.team.ratings;
   const wing = setup.wing - 1;
   const spring = setup.spring - 1;
   const radius = m.width / 2 + 1;
+  const grip = m.grip * TUNING.grip * rate(grip4, 0.024) * (1 + 0.05 * wing) * (1 + 0.022 * spring);
   return {
     modelId: 'formula',
     length: m.length,
@@ -48,12 +52,13 @@ export function buildSpec(entry: Entry, setup: Setup): CarSpec {
     radius,
     half: Math.max(0, (m.length - radius * 2) / 2),
     mass: m.mass,
-    inertia: (m.mass * (m.length * m.length + m.width * m.width)) / 12,
+    inertia: CAR_INERTIA,
     // Less wing is faster in a straight line and slides in the corners; more wing is the other way round.
     topSpeed: m.topSpeed * TUNING.speed * rate(speed, 0.018) * (1 - 0.034 * wing),
     accel: m.accel * rate(accel, 0.02) * (1 - 0.02 * wing),
     brake: m.brake * (1 + 0.012 * wing),
-    grip: m.grip * TUNING.grip * rate(grip, 0.024) * (1 + 0.05 * wing) * (1 + 0.022 * spring),
+    grip,
+    gripClosed: grip,
     steer: m.steer * (1 + 0.012 * wing),
     maxHp: m.hp * rate(tough, 0.06),
     // Soft springs ride the kerbs and the grass better; stiff ones are sharper on the road and worse off it.
@@ -65,6 +70,8 @@ export interface CarInput {
   throttle: number;
   brake: number;
   steer: number;
+  /** The player (or the team) wants the battery deployed for more power. */
+  boost: boolean;
 }
 
 export interface Surface {
@@ -97,8 +104,11 @@ const MAX_SPEED = 1500;
 /** A car never falls below this share of its armour: it is damaged, not destroyed. */
 const MIN_HEALTH = 0.04;
 
-/** Where a car is in the pit lane. */
-export type PitStage = 'none' | 'in' | 'service' | 'out';
+/**
+ * Where a car is in the pit lane: `garage` is parked in its bay, waiting (a qualifying session), `park` is backing into it, the rest
+ * are a stop: `in` the lane, `service` (in the box of a race, or in the bay when the tyres of a session are fitted), and `out`.
+ */
+export type PitStage = 'none' | 'garage' | 'park' | 'in' | 'service' | 'out';
 
 export class Car {
   readonly index: number;
@@ -122,11 +132,13 @@ export class Car {
   py = 0;
   pa = 0;
 
-  input: CarInput = { throttle: 0, brake: 0, steer: 0 };
+  input: CarInput = { throttle: 0, brake: 0, steer: 0, boost: false };
 
   /** What the car is running on, and how worn those tyres are (0 new, 1 gone) and how much grass is stuck to them (0 clean, 1 muddy). */
   setup: Setup;
   tyre: TyreId;
+  /** The tyres the car left the garage on (the computer drivers plan their first stop by them). */
+  startTyre: TyreId;
   wear = 0;
   dirt = 0;
   hp: number;
@@ -137,6 +149,23 @@ export class Car {
   /** Seconds left of the flash after a knock. */
   flash = 0;
 
+  /** Seconds left that the car is spinning out of control (oil, debris), which way, how fast, and for how long it cannot be spun again. */
+  spin = 0;
+  spinDir: 1 | -1 = 1;
+  spinRate = 9;
+  slick = 0;
+
+  /** The wings: 0 is closed (Z mode, grip), 1 is open (X mode, low drag). */
+  aero = 0;
+  /** The battery, from 0 to 1, how hard its power is being deployed right now (0 to 1), and whether the Override mode is on. */
+  ers = 1;
+  boost = 0;
+  overtake = false;
+  /** Seconds added to the time of the race for a rule broken, and the time of the finish without them. */
+  penalty = 0;
+  /** What a qualifying session knows of the car (null in a race). */
+  quali: QualiState | null = null;
+
   pitStage: PitStage = 'none';
   /** The player (or the team) has asked for a stop: it happens at the next pit entry. */
   pitWant = false;
@@ -144,14 +173,20 @@ export class Car {
   /** Seconds of service left, and how long the whole stop takes (the HUD counts it down). */
   pitTime = 0;
   pitTotal = 0;
-  /** The tyres that will be fitted at the stop. */
+  /** The tyres that will be fitted at the stop, and whether the player has picked them (otherwise the ones that suit what is left are). */
   pitTyre: TyreId;
+  pitTyreChosen = false;
+  /** The car crossed the line for the last time in the pit lane: it finishes when it leaves it. */
+  finishPending = false;
   /** Where along the pit lane the car is (the distance from the start line) and how much faster than the limit it was let in. */
   pitU = 0;
   pitFromLateral = 0;
   pitBlend = 0;
   pitBox = 0;
   pitSide = 0;
+  /** In a session: where along the lane the car's bay is, and how far along the way between the bay and the lane the car is (-1 in the lane). */
+  pitBay = 0;
+  pitG = -1;
 
   loc = new TrackLocation();
   seg = 0;
@@ -192,6 +227,7 @@ export class Car {
     this.ai = setup.ai;
     this.setup = { ...setup.setup };
     this.tyre = setup.setup.tyre;
+    this.startTyre = setup.setup.tyre;
     this.pitTyre = setup.setup.tyre;
     this.base = buildSpec(setup.entry, setup.setup);
     this.spec = { ...this.base };
@@ -214,24 +250,37 @@ export class Car {
     this.flash = 0.25;
   }
 
-  /** What the tyres, the damage and the weather leave of the car's grip, speed and acceleration (called every step before the car moves). */
+  /** What the tyres, the damage, the weather and the wings leave of the car's grip, speed and acceleration (called every step before the car moves). */
   refreshSpec(weather: Weather): void {
     const t = TYRES[this.tyre];
     const damage = 1 - this.health;
     const grip = t[weather === 'rain' ? 'rain' : 'dry'] * (1 - 0.27 * this.wear * this.wear) * (1 - 0.16 * this.dirt) * (1 - 0.14 * damage);
-    this.spec.grip = this.base.grip * grip;
-    this.spec.topSpeed = this.base.topSpeed * (1 - 0.2 * damage ** 1.3) * (1 - 0.03 * this.wear);
+    // Open wings (X mode) are quick in a straight line and give less grip, and less to brake with.
+    const open = this.aero;
+    this.spec.gripClosed = this.base.grip * grip;
+    this.spec.grip = this.spec.gripClosed * (1 - AERO.xGrip * open);
+    this.spec.topSpeed = this.base.topSpeed * (1 - 0.2 * damage ** 1.3) * (1 - 0.03 * this.wear) * (1 + AERO.xTop * open);
     this.spec.accel = this.base.accel * (1 - 0.24 * damage);
-    this.spec.brake = this.base.brake * (1 - 0.06 * this.wear) * (1 - 0.08 * damage);
+    this.spec.brake = this.base.brake * (1 - 0.06 * this.wear) * (1 - 0.08 * damage) * (1 - AERO.xBrake * open);
     this.spec.steer = this.base.steer * (1 - 0.05 * damage);
   }
 
-  /** Fits new tyres (of the chosen kind) and mends the car. */
+  /** Sends the car spinning out of control (on oil, or over a piece of a car), clockwise or not. */
+  startSpin(dir: 1 | -1, time: number, rate: number): void {
+    this.spin = time;
+    this.spinDir = dir;
+    this.spinRate = rate;
+    this.w = dir * rate * 0.66;
+  }
+
+  /** Fits new tyres (of the chosen kind), mends the car and charges its battery. */
   service(tyre: TyreId): void {
     this.tyre = tyre;
     this.wear = 0;
     this.dirt = 0;
     this.hp = this.base.maxHp;
+    this.ers = 1;
+    this.pitTyreChosen = false;
   }
 
   place(x: number, y: number, angle: number): void {
@@ -269,21 +318,30 @@ export class Car {
 
     this.invuln = Math.max(0, this.invuln - dt);
     this.flash = Math.max(0, this.flash - dt);
+    this.slick = Math.max(0, this.slick - dt);
+    if (this.spin > 0) this.spin = Math.max(0, this.spin - dt);
+    const spinning = this.spin > 0;
 
-    const throttle = this.input.brake > 0 ? 0 : this.input.throttle;
-    const brake = this.input.brake;
-    const steer = this.input.steer;
+    // Out of control (on oil, say) the pedals and the wheel do nothing.
+    const throttle = spinning || this.input.brake > 0 ? 0 : this.input.throttle;
+    const brake = spinning ? 0 : this.input.brake;
+    const steer = spinning ? 0 : this.input.steer;
 
     let c = Math.cos(this.angle);
     let s = Math.sin(this.angle);
     let vf = this.vx * c + this.vy * s;
     const vAbs = Math.abs(vf);
 
-    // Braking uses up some of the tyres' grip and so leaves less for turning (here a little; the sideways force below loses 30%).
-    const braking = brake > 0 && vf > 15 ? brake : 0;
-    const gripLimit = spec.grip * surfGrip * 0.92 * (1 - TUNING.brakeYaw * braking);
-    const wMax = Math.min(maxTurnRate(spec), Math.max((vAbs * spec.steer) / TUNING.turnRadius, TUNING.minTurnRate), gripLimit / Math.max(vAbs, 90));
-    const wDes = steer * wMax * clamp(vAbs / 45, 0, 1) * (vf < 0 ? -1 : 1);
+    let wDes: number;
+    if (spinning) {
+      wDes = this.spinDir * this.spinRate * Math.min(1, this.spin / 0.35);
+    } else {
+      // Braking uses up some of the tyres' grip and so leaves less for turning (here a little; the sideways force below loses 30%).
+      const braking = brake > 0 && vf > 15 ? brake : 0;
+      const gripLimit = spec.grip * surfGrip * 0.92 * (1 - TUNING.brakeYaw * braking);
+      const wMax = Math.min(maxTurnRate(spec), Math.max((vAbs * spec.steer) / TUNING.turnRadius, TUNING.minTurnRate), gripLimit / Math.max(vAbs, 90));
+      wDes = steer * wMax * clamp(vAbs / 45, 0, 1) * (vf < 0 ? -1 : 1);
+    }
     const response = YAW_RESPONSE * (0.55 + 0.45 * surfGrip);
     this.w += (wDes - this.w) * Math.min(1, response * dt);
     this.angle += this.w * dt;
@@ -294,11 +352,13 @@ export class Car {
     vf = this.vx * c + this.vy * s;
     let vr = -this.vx * s + this.vy * c;
 
-    // The slipstream of the car ahead lets a car go a little faster and pull away a little harder.
-    const vmax = spec.topSpeed * (1 + 0.07 * this.draft);
+    // The slipstream of the car ahead lets a car go faster and pull away harder, and the battery deployed (more of it in Override
+    // mode) does the same.
+    const push = this.boost;
+    const vmax = spec.topSpeed * (1 + DRAFT.top * this.draft) * (1 + (this.overtake ? ERS.overtakeTop : ERS.top) * push);
     let a = 0;
     if (throttle > 0) {
-      a = vf < -5 ? spec.brake * 0.8 * throttle : spec.accel * (1 + 0.16 * this.draft) * throttle * clamp(1 - vf / vmax, -0.6, 1);
+      a = vf < -5 ? spec.brake * 0.8 * throttle : spec.accel * (1 + DRAFT.accel * this.draft) * (1 + (this.overtake ? ERS.overtakeAccel : ERS.accel) * push) * throttle * clamp(1 - vf / vmax, -0.6, 1);
     }
     let brakeEffect = 0;
     if (brake > 0) {
@@ -315,8 +375,9 @@ export class Car {
     }
     a -= extraDrag * vf;
     vf += a * dt;
+    if (spinning) vf *= Math.exp(-1.2 * dt);
 
-    const aMax = spec.grip * surfGrip * (1 - 0.3 * brakeEffect);
+    const aMax = spec.grip * surfGrip * (spinning ? 0.4 : 1) * (1 - 0.3 * brakeEffect);
     const vlong = Math.max(Math.abs(vf), 60);
     const beta = Math.atan2(vr, vlong);
     const overSlip = clamp((Math.abs(beta) - 1.2 * SLIP_PEAK) / SLIP_PEAK, 0, 1);

@@ -6,7 +6,7 @@
 export type Action =
   | 'up' | 'down' | 'left' | 'right' | 'confirm' | 'back'
   | 'accel' | 'brake' | 'steerL' | 'steerR'
-  | 'pit' | 'tyre' | 'reset'
+  | 'boost' | 'pit' | 'tyre' | 'reset'
   | 'pause' | 'mute' | 'fps';
 
 /** The parts of a keyboard event this needs, so that tests can make one up. */
@@ -40,7 +40,9 @@ const MOVE: ReadonlyMap<string, readonly [menu: Action, race: Action]> = new Map
 /** Keys that only mean something in a race. */
 const RACE_ONLY = new Map<string, Action>([
   ['KeyB', 'pit'],
-  ['Space', 'pit'],
+  ['Space', 'boost'],
+  ['ShiftLeft', 'boost'],
+  ['ShiftRight', 'boost'],
   ['KeyT', 'tyre'],
   ['KeyR', 'reset'],
 ]);

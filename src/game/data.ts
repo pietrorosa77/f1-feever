@@ -33,13 +33,36 @@ export interface CarModel {
 }
 
 /**
+ * How much bigger an F1 Feever car is than the open-wheeler of Turbo Mayhem (50 by 24 units). A Grand Prix road fits three cars
+ * across, not ten, so the cars are big and the roads are made from them: see `TRACK_WIDTHS`.
+ */
+export const CAR_SCALE = 2.2;
+const BASE_LENGTH = 50;
+const BASE_WIDTH = 24;
+
+/**
  * The open-wheeler of Turbo Mayhem, with the same handling, a little tougher (a real racing car does not blow up at the first
- * barrier). Every team's car is this one, a little better or worse at what its rating says.
+ * barrier), drawn and driven bigger. Every team's car is this one, a little better or worse at what its rating says.
  */
 export const CAR_MODELS: Record<CarModelId, CarModel> = {
-  formula: { id: 'formula', name: 'Open Wheeler', length: 50, width: 24, mass: 0.7, topSpeed: 630, accel: 570, brake: 780, grip: 1130, steer: 3.7, hp: 100, offroad: 1.3 },
+  formula: {
+    id: 'formula',
+    name: 'Open Wheeler',
+    length: BASE_LENGTH * CAR_SCALE,
+    width: BASE_WIDTH * CAR_SCALE,
+    mass: 0.7,
+    topSpeed: 630,
+    accel: 570,
+    brake: 780,
+    grip: 1130,
+    steer: 3.7,
+    hp: 100,
+    offroad: 1.3,
+  },
 };
 export const CAR_MODEL: CarModel = CAR_MODELS.formula;
+/** The moment of inertia the handling was made for: it grows with the size of the car, so a bigger car is not harder to spin. */
+export const CAR_INERTIA = (CAR_MODEL.mass * (BASE_LENGTH * BASE_LENGTH + BASE_WIDTH * BASE_WIDTH) * CAR_SCALE) / 12;
 
 /** What the HUD calls a speed: Turbo Mayhem's units a second, read as km/h so a flat-out car shows what a Formula 1 car does. */
 export const KMH = 0.56;
@@ -153,15 +176,16 @@ export const THEMES: Record<ThemeId, Theme> = {
 /* --------------------------------------------------------------- road width */
 
 /**
- * How wide the road is, as a multiple of Turbo Mayhem's usual one (252 units, about ten car widths). The usual road is wide for a
- * Formula 1 car already, and these are wider.
+ * How wide the road is, in car widths. A real Grand Prix road fits three cars across and no more, so that is the usual road here.
  */
-export const TRACK_WIDTHS: Record<TrackWidth, { name: string; factor: number; blurb: string }> = {
-  normal: { name: 'NORMAL', factor: 1.1, blurb: 'plenty of room, as in Turbo Mayhem' },
-  wide: { name: 'WIDE', factor: 1.35, blurb: 'a lot of room to race side by side' },
-  extra: { name: 'EXTRA WIDE', factor: 1.6, blurb: 'a motorway: the easiest to drive' },
+export const TRACK_WIDTHS: Record<TrackWidth, { name: string; cars: number; blurb: string }> = {
+  normal: { name: 'GRAND PRIX', cars: 3.4, blurb: 'as in a real race: three cars across, no more' },
+  wide: { name: 'WIDE', cars: 4.4, blurb: 'room for four abreast: a little easier' },
+  extra: { name: 'EXTRA WIDE', cars: 5.6, blurb: 'a motorway: the easiest to drive' },
 };
 export const TRACK_WIDTH_ORDER: TrackWidth[] = ['normal', 'wide', 'extra'];
+/** The width of a road in units. */
+export const roadWidth = (width: TrackWidth): number => TRACK_WIDTHS[width].cars * CAR_MODEL.width;
 
 /* ------------------------------------------------------------------- tyres */
 
@@ -176,16 +200,94 @@ export interface TyreDef {
   /** Grip in the dry and in the rain, as a multiple of the car's. (Rain also takes grip off the road itself: see `WEATHERS`.) */
   dry: number;
   rain: number;
-  /** How fast the tyre wears: 1 is the medium. */
-  wear: number;
+  /** How much of a Grand Prix a set of these lasts at a steady pace, before it is gone: the wear is counted in the distance of the race. */
+  life: number;
 }
 
 export const TYRES: Record<TyreId, TyreDef> = {
-  soft: { id: 'soft', name: 'Soft', color: '#ff5a5a', blurb: 'the most grip, and the quickest to wear out', dry: 1.06, rain: 1, wear: 1.4 },
-  medium: { id: 'medium', name: 'Medium', color: '#ffd23f', blurb: 'a bit of everything', dry: 1, rain: 1, wear: 1 },
-  hard: { id: 'hard', name: 'Hard', color: '#f1f1f1', blurb: 'the least grip, and they last', dry: 0.95, rain: 1, wear: 0.6 },
-  wet: { id: 'wet', name: 'Wet', color: '#3fb6ff', blurb: 'grooved: the only tyre that grips in the rain, and it melts on a dry road', dry: 0.82, rain: 1.34, wear: 1.9 },
+  soft: { id: 'soft', name: 'Soft', color: '#ff5a5a', blurb: 'the most grip, and the quickest to wear out', dry: 1.06, rain: 1, life: 0.4 },
+  medium: { id: 'medium', name: 'Medium', color: '#ffd23f', blurb: 'a bit of everything', dry: 1, rain: 1, life: 0.58 },
+  hard: { id: 'hard', name: 'Hard', color: '#f1f1f1', blurb: 'the least grip, and they last', dry: 0.95, rain: 1, life: 0.8 },
+  wet: { id: 'wet', name: 'Wet', color: '#3fb6ff', blurb: 'grooved: the only tyre that grips in the rain, and it melts on a dry road', dry: 0.82, rain: 1.34, life: 0.5 },
 };
+
+/** A wet tyre on a dry road wears this much faster. */
+export const WET_MELTDOWN = 1.7;
+/** A Grand Prix needs at least one stop for tyres: a car that finishes without one is given this many seconds. */
+export const STOP_PENALTY = 30;
+
+/**
+ * The share of the distance of a race that a computer driver runs its first set for, before it stops: a little before the tyres are
+ * gone, and a little different for each driver so the pit lane is not full at once.
+ */
+export function plannedStop(tyre: TyreId, spread: number): number {
+  return Math.min(0.72, Math.max(0.2, TYRES[tyre].life * 0.62 + spread * 0.8));
+}
+
+/** The dry tyre that gets a car to the end of what is left of the race (a share of its distance) with some of its life to spare. */
+export function tyreForDistance(left: number): TyreId {
+  return left <= 0.3 ? 'soft' : left <= 0.48 ? 'medium' : 'hard';
+}
+
+/* ------------------------------------------------------ active aerodynamics */
+
+/**
+ * Active aerodynamics, as in the 2026 cars: the wings work in two modes. Z (corner mode) is closed, for downforce: the car grips.
+ * X (straight mode) is open, for low drag: the car is quicker in a straight line and grips less, so it only stays open while the
+ * car is flat out and straight, and closes at once for a corner or the brakes. (Not in the rain: the wings stay closed.)
+ */
+export const AERO = {
+  /** What open wings (X) take from the grip and the brakes, and give to the top speed. */
+  xGrip: 0.12,
+  xBrake: 0.05,
+  xTop: 0.07,
+  /** Seconds the wings take to open, and to close. */
+  open: 0.3,
+  close: 0.1,
+  /** The wings open for a car going faster than this, with the throttle down this far (less to keep them open) and the steering no further than this. */
+  minSpeed: 200,
+  minThrottle: 0.7,
+  stayThrottle: 0.45,
+  maxSteer: 0.3,
+} as const;
+
+/* -------------------------------------------------- the battery and Override */
+
+/**
+ * The electric side of the 2026 cars. The battery is topped up by braking and by coasting, and spent by deploying it for more power
+ * (the boost). Within a second of the car in front, the Override (overtake) mode is on: the same deployment gives a lot more power
+ * for the same energy, which is what makes a pass possible.
+ */
+export const ERS = {
+  /** The share of a full battery a second of boost uses. */
+  drain: 0.17,
+  /** The share of a full battery that a second under the brakes, off the throttle, and at any other time puts back. */
+  regenBrake: 0.26,
+  regenCoast: 0.06,
+  regenIdle: 0.012,
+  /** What deploying gives a car, as a share more acceleration and top speed. */
+  accel: 0.55,
+  top: 0.06,
+  /** The same in Override mode (within `gap` seconds of the car ahead), which also uses the battery more slowly. */
+  overtakeAccel: 0.95,
+  overtakeTop: 0.11,
+  overtakeDrain: 0.65,
+  gap: 1,
+  /** Seconds the push takes to build up when the button is pressed, and to die away when it is let go. */
+  rise: 0.18,
+  fall: 0.35,
+} as const;
+
+/** The slipstream: a car close behind another one, in its wake, is pulled along by it. Distances are in lengths of a car. */
+export const DRAFT = {
+  near: 0.62,
+  far: 4.2,
+  /** The wake is as wide as a car at its nose, and this much wider for every length of the car it is behind. */
+  width: 0.55,
+  spread: 0.1,
+  top: 0.09,
+  accel: 0.25,
+} as const;
 
 /* ------------------------------------------------------------------ weather */
 
@@ -230,6 +332,6 @@ export const DIFFICULTIES: Record<Difficulty, DifficultyDef> = {
 };
 export const DIFFICULTY_ORDER: Difficulty[] = ['club', 'sport', 'pro'];
 
-export const LAP_CHOICES = [1, 3, 5, 8] as const;
+export const LAP_CHOICES = [3, 5, 8, 12] as const;
 export const POINTS_TABLE = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1];
 export const pointsFor = (position: number): number => POINTS_TABLE[position - 1] ?? 0;

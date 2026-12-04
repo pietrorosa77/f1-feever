@@ -81,6 +81,10 @@ export interface AppApi {
   afterResults(): void;
   /** After a quick race: the same race on the same circuit again. */
   raceAgain(): void;
+  /** From the starting grid screen: the race starts, from the grid that the qualifying session made. */
+  startFromGrid(): void;
+  /** In a qualifying session: ends it at once (the rest of it is run without anybody watching). */
+  endSession(): void;
   resume(): void;
   restartRace(): void;
 }

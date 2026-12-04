@@ -1,5 +1,5 @@
 import { clamp } from '../core/math';
-import type { SceneryKind, ThemeId, TrackWidth } from './data';
+import { CAR_MODEL, type SceneryKind, type ThemeId, type TrackWidth } from './data';
 
 export interface SceneryItem {
   x: number;
@@ -11,8 +11,9 @@ export interface SceneryItem {
 }
 
 /**
- * The pit lane, on the start straight: a lane along the edge of the road with a box for each team. Distances along the lap are
- * measured from the start line, so the lane's entry is a negative number (before the line) and its exit a positive one.
+ * The pit lane, on the start straight: a lane along the edge of the road with a box for each team and, behind the boxes, two garage
+ * bays for each team. Distances along the lap are measured from the start line, so the lane's entry is a negative number (before the
+ * line) and its exit a positive one.
  */
 export interface PitLane {
   /** 1 when the lane is on the left of the way the cars go (positive lateral), -1 when it is on the right. */
@@ -20,13 +21,26 @@ export interface PitLane {
   /** Where the lane leaves the road (negative: before the line) and where it is back on it (positive). */
   entry: number;
   exit: number;
-  /** How far from the road's edge the lane and the boxes are, and how wide the lane is. */
+  /** How far from the road's edge the middle of the fast lane is, and how wide it is: it is where the cars drive. */
   laneOffset: number;
-  boxOffset: number;
   laneWidth: number;
+  /** The same for the working lane beside it, where the box of each team is and a car stops to be serviced. */
+  boxOffset: number;
+  workWidth: number;
+  /** The garage bays behind it, where a car waits nose to the lane: the middle of a bay, and its width and depth. */
+  bayOffset: number;
+  bayWidth: number;
+  bayDepth: number;
+  /** How deep the garages behind the barrier are (nought when the road beside the straight leaves no room for them). */
+  garage: number;
   /** The distance from the line (positive or negative) at which the box of each team is, in the order of the teams. */
   boxes: number[];
+  /** The same for the bays: two for each team, in the order of the teams, the first driver's before the second's. */
+  bays: number[];
 }
+
+/** The distance of a bay along the lane for the first (-1) or the second (1) driver of a team. */
+export const bayStation = (pit: PitLane, team: number, second: 1 | -1): number => pit.bays[team * 2 + (second === 1 ? 1 : 0)]!;
 
 /** Where the circuit crosses itself: the road at `over` goes over the road at `under` (both arc lengths), `half` either way. */
 export interface Bridge {
@@ -77,6 +91,10 @@ export interface TrackArrays {
 
 const LOCATE_BACK = 10;
 const LOCATE_FWD = 18;
+/** The grid: the first row is this far behind the line, the rows are this far apart, and the second column is this far behind the first. */
+const GRID_FIRST = CAR_MODEL.length * 0.75;
+const GRID_ROW = CAR_MODEL.length * 1.2;
+const GRID_STAGGER = CAR_MODEL.length * 0.6;
 
 export class Track {
   readonly n: number;
@@ -286,13 +304,13 @@ export class Track {
     return out;
   }
 
-  /** Starting grid slot k (0 = pole position), two columns staggered behind the line. */
+  /** Starting grid slot k (0 = pole position), two columns staggered behind the line, a car and a half of road between the rows. */
   gridSlot(k: number): { x: number; y: number; angle: number; s: number } {
     const row = k >> 1;
     const col = k & 1;
-    const back = 70 + row * 66 + (col === 1 ? 32 : 0);
+    const back = GRID_FIRST + row * GRID_ROW + (col === 1 ? GRID_STAGGER : 0);
     const p = this.pointAt(this.length - back, new TrackPoint());
-    const lateral = (col === 0 ? 1 : -1) * p.hw * 0.34;
+    const lateral = (col === 0 ? 1 : -1) * p.hw * 0.36;
     return {
       x: p.x + p.nx * lateral,
       y: p.y + p.ny * lateral,

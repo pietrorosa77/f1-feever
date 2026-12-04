@@ -3,8 +3,9 @@ import type { Action } from './input';
 /**
  * Game pads, read from the browser's Gamepad API. Only pads with the standard layout (every Xbox, PlayStation and Switch pad the
  * browsers know) are used: the right trigger is the throttle and the left one the brake (and reverse), the left stick or the d-pad
- * steers, Y asks for a pit stop, X picks the tyres for it, BACK puts the car back on the road and START pauses. In the menus the stick
- * and the d-pad move around, A confirms and B goes back.
+ * steers, the right bumper (or A) deploys the battery boost, Y asks for a pit stop (and sends the car out of the garage in a qualifying
+ * session), X picks the tyres for it, BACK puts the car back on the road and START pauses. In the menus the stick and the d-pad move
+ * around, A confirms and B goes back.
  */
 
 /** The parts of a browser Gamepad this needs, so that tests can make one up. */
@@ -62,6 +63,7 @@ export function readPad(pad: PadLike): PadState | null {
   };
   hold('accel', down(BUTTON.rt, TRIGGER_LEVEL));
   hold('brake', down(BUTTON.lt, TRIGGER_LEVEL));
+  hold('boost', down(BUTTON.rb) || down(BUTTON.lb));
   hold('tyre', down(BUTTON.x));
   hold('pit', down(BUTTON.y));
   hold('reset', down(BUTTON.back));

@@ -1,6 +1,7 @@
 import { BUILD } from '../core/build';
 import type { Action } from '../core/input';
 import { ROUNDS, nextRound, seasonOver } from '../game/championship';
+import { STOP_PENALTY } from '../game/data';
 import { entryFor } from '../game/roster';
 import { clear, h } from './dom';
 import { Menu } from './menu';
@@ -97,7 +98,8 @@ export function createHelpScreen(app: AppApi): Screen {
                 row([key('AUTO')], 'The car accelerates by itself'),
                 row([key('SLIDE')], 'Slide your left thumb along the bar to steer: the further from the middle, the harder the wheels turn'),
                 row([key('BRAKE')], 'Hold it to slow down, then reverse'),
-                row([key('PIT')], 'Call the car into the pits at the end of the lap (tap again to cancel)'),
+                row([key('BOOST')], 'Hold it to deploy the battery: more power while it lasts (and a lot more in OVERTAKE MODE)'),
+                row([key('PIT')], 'Call the car into the pits at the end of the lap (tap again to cancel). In a qualifying session it sends the car out of the garage'),
                 row([key('TYRES')], 'Choose the tyres that will be fitted at the stop'),
                 row([key('RESET')], 'Put your car back on the road'),
                 row([key('❚❚')], 'Pause'),
@@ -107,9 +109,11 @@ export function createHelpScreen(app: AppApi): Screen {
                 row([key('W'), key('↑')], 'Accelerate'),
                 row([key('S'), key('↓')], 'Brake, then reverse'),
                 row([key('A'), key('D'), key('←'), key('→')], 'Steer left and right'),
-                row([key('B'), key('SPACE')], 'Call the car into the pits at the end of the lap (press again to cancel)'),
+                row([key('SPACE'), key('SHIFT')], 'Hold it to deploy the battery: more power while it lasts (and a lot more in OVERTAKE MODE)'),
+                row([key('B')], 'Call the car into the pits at the end of the lap (press again to cancel). In a qualifying session it sends the car out of the garage'),
                 row([key('T')], 'Choose the tyres that will be fitted at the stop'),
                 row([key('R')], 'Put your car back on the road'),
+                row([key('ENTER')], 'In the garage of a qualifying session: end it (press twice). After your race: the results'),
                 row([key('P'), key('ESC')], 'Pause'),
                 row([key('M')], 'Sound on / off'),
                 row([key('F')], 'Show the frame rate'),
@@ -117,7 +121,8 @@ export function createHelpScreen(app: AppApi): Screen {
                 row([key('RT')], 'Accelerate'),
                 row([key('LT')], 'Brake, then reverse'),
                 row([key('STICK'), key('D-PAD')], 'Steer, and move around the menus'),
-                row([key('Y')], 'Call the pit stop'),
+                row([key('RB'), key('LB')], 'Deploy the battery'),
+                row([key('Y')], 'Call the pit stop (or leave the garage)'),
                 row([key('X')], 'Choose the pit tyres'),
                 row([key('BACK')], 'Reset the car'),
                 row([key('START')], 'Pause'),
@@ -132,13 +137,17 @@ export function createHelpScreen(app: AppApi): Screen {
           h('ul', { class: 'rules' },
             h('li', null, 'CHAMPIONSHIP: the 23 Grands Prix of the season in the order of the calendar, with the real teams and drivers. Points go to the first ten (25, 18, 15, 12, 10, 8, 6, 4, 2, 1), and the season is saved after each race: CONTINUE picks it up where you left it.'),
             h('li', null, 'QUICK RACE: one race on any of the 26 circuits. Nothing is saved.'),
-            h('li', null, 'TYRES: SOFT grips the most and wears out the fastest, HARD lasts, MEDIUM is in between. WET tyres are the only ones that grip in the rain, and they melt on a dry road. The tyre bar on your dashboard shows what is left.'),
-            h('li', null, `PIT STOPS: ${touch ? 'tap PIT' : 'press the pit key'} and the car comes into the pit lane at the end of the lap: you do not need to steer in. It stops in the box of your team for new tyres and repairs (the more damaged the car, the longer it takes), then drives out. The speed limit in the pit lane is the limiter of the HUD, and the cars there do not collide.`),
+            h('li', null, 'QUALIFYING: before the race there is a five-minute session. Your car waits in its bay in the pit lane while the PIT EXIT TRAFFIC monitor counts the cars on the track and in the pits, and tells you how near the cars are in time to the moment you would be at the pit exit. Pick tyres (the soft ones are the quickest), go out, make an out lap, then one timed lap, and come back in. A lap that has begun when the flag falls still counts. The grid of the race is the order of the best laps; with no time you start last. Set QUALIFYING to SKIP in the setup to go straight to a grid made from the pace of the cars.'),
+            h('li', null, 'TYRES: SOFT grips the most and wears out the fastest, HARD lasts, MEDIUM is in between. WET tyres are the only ones that grip in the rain, and they melt on a dry road. A set wears in proportion to the distance of the race (not to the laps you have run), so a long Grand Prix asks for tougher tyres. The tyre bar on your dashboard shows what is left.'),
+            h('li', null, `PIT STOPS: in every race of two laps or more a stop for tyres is compulsory: finish without one and ${STOP_PENALTY} seconds are added to your time. ${touch ? 'Tap PIT' : 'Press the pit key'} and the car comes into the pit lane at the end of the lap: you do not need to steer in. It stops in the box of your team for new tyres and repairs (the more damaged the car, the longer it takes), then drives out. The star under the tyres on the pit panel is the set the pit wall advises. The speed limit in the pit lane is the limiter of the HUD, and the cars there do not collide.`),
+            h('li', null, 'OIL AND DEBRIS: a car that is badly damaged leaves oil behind it, the marshals sometimes miss a spill, and a hard crash drops pieces of the cars on the road. Drive over one and you spin (a piece of car damages yours too). The computer drivers go round them, and so can you: the OIL AHEAD / DEBRIS AHEAD badge warns you, and they show on the map.'),
+            h('li', null, 'ACTIVE AERODYNAMICS: on a straight with the throttle down the wings open by themselves (X on the dashboard): less drag, more top speed, less grip. They close for the corners and the brakes (Z), and stay shut in the rain.'),
+            h('li', null, 'BATTERY AND OVERTAKING: the battery on your dashboard charges under braking and when you lift. Hold the boost key to deploy it for more power. Within a second of the car ahead (from the second lap on) OVERTAKE MODE gives you a lot more, and drains the battery more slowly.'),
             h('li', null, 'RAIN: the road is wet, the cars slide and brake later, the rain lights at the back are on, and spray hangs behind the cars. Fit WET tyres. Set WEATHER to RAIN (or AUTO, where each circuit has its own chances) in the setup.'),
             h('li', null, `NIGHT: the Grands Prix that are run under the lights at night are dark here too: floodlights along the road, headlights and brake lights. Set TIME OF DAY to NIGHT for every race, or switch NIGHT MODE in the pause menu during a race. Add ?night to the address to try it.`),
-            h('li', null, 'SLIPSTREAM: stay close behind a car on a straight and you get its wake: a little more speed and acceleration. The SLIPSTREAM badge on the dashboard says you are in it.'),
+            h('li', null, 'SLIPSTREAM: stay close behind a car on a straight and you get its wake (the lines behind every fast car): more speed and acceleration. The SLIPSTREAM badge on the dashboard says you are in it.'),
             h('li', null, 'DAMAGE: knocks take armour off the car and it slows down; it never breaks. The pit crew repairs it all.'),
-            h('li', null, 'DRIVING AIDS (on by default, in SETTINGS) brake for you when you are about to overshoot a corner. TRACK WIDTH in the setup gives you more or less room to race: the circuits are the real ones, redrawn wider and gentler for an arcade car.'),
+            h('li', null, 'DRIVING AIDS (on by default, in SETTINGS) brake for you when you are about to overshoot a corner. TRACK WIDTH in the setup gives you more or less room to race: the Grand Prix road is three and a half cars across, as a real one is, and the wider ones give you room to breathe.'),
             h('li', null, 'WINGS and SUSPENSION in the setup trade top speed for grip, and the kerbs for the road. The grandstands, the Suzuka bridge and the pit lane are all there to look at.'),
           ),
         ),

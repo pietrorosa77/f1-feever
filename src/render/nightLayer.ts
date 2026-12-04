@@ -198,16 +198,16 @@ export class NightLayer {
     const pit = race.track.pit;
     if (pit) {
       const p = new TrackPoint();
-      for (let u = pit.entry; u <= pit.exit; u += 200) {
+      for (let u = pit.entry; u <= pit.exit; u += 240) {
         race.track.pointAt(u, p);
-        const d = pit.side * (p.hw + pit.boxOffset + 40);
+        const d = pit.side * (p.hw + pit.bayOffset);
         const wx = p.x + p.nx * d;
         const wy = p.y + p.ny * d;
-        if (!near(wx, wy, 320)) continue;
+        if (!near(wx, wy, 440)) continue;
         const x = (wx - camX) * scale + ox;
         const y = (wy - camY) * scale + oy;
-        this.add(GLOW, x, y, 0, 230 * scale, 0, 0.8, '');
-        this.add(TINT, x, y, 0, 190 * scale, 0, 0.16, '#d6ecff');
+        this.add(GLOW, x, y, 0, 330 * scale, 0, 0.8, '');
+        this.add(TINT, x, y, 0, 270 * scale, 0, 0.16, '#d6ecff');
       }
     }
 

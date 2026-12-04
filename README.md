@@ -1,21 +1,26 @@
 # F1 Feever
 
-Arcade Formula 1 racing in the browser, seen from above. Pick one of the 11 teams and 22 drivers of the 2026 grid, then race the 26 circuits on a wide road in the rain, at night or both, and fight for a 23-round championship. No account, no download, no sound files: everything is drawn and synthesised by the code.
+Arcade Formula 1 racing in the browser, seen from above. Pick one of the 11 teams and 22 drivers of the 2026 grid, qualify from the pit lane, then race the 26 circuits on a road three cars wide in the rain, at night or both, and fight for a 23-round championship. No account, no download, no sound files: everything is drawn and synthesised by the code.
 
 **[Play F1 Feever](https://pietrorosa77.github.io/f1-feever/)** · **[Back to Pietro's Arcade](https://pietrorosa77.github.io/tank-arena/arcade/)**
 
-F1 Feever is built on the engine of [Turbo Mayhem](https://pietrorosa77.github.io/turbo-mayhem/): the driving, the computer drivers, the camera, the tile-cached renderer, the menus, the pad and touch handling and the look are all that game's. What is new is the racing around them: circuits, tyres, pit stops, weather, grandstands and a season.
+F1 Feever is built on the engine of [Turbo Mayhem](https://pietrorosa77.github.io/turbo-mayhem/): the driving, the computer drivers, the camera, the tile-cached renderer, the menus, the pad and touch handling and the look are all that game's. What is new is the racing around them: circuits, qualifying, tyres, pit stops, the rules of a Grand Prix, weather, grandstands and a season.
 
 ## What is in it
 
 - **Championship:** the 23 Grands Prix of the 2026 calendar in order, points for the first ten (25, 18, 15, 12, 10, 8, 6, 4, 2, 1), a drivers' and a constructors' table. The season is saved after every race (**CONTINUE** picks it up).
 - **Quick race:** one race on any of the 26 circuits (the 2026 calendar plus Sakhir, Jeddah and Imola from 2025). Nothing is saved.
+- **Big cars, real roads:** the cars are 110 units long and the Grand Prix road is three and a half of them across (wide and extra wide give you more room), so a pack fills the road the way it does on television.
 - **Driving:** the car handles like Turbo Mayhem's open-wheeler: quick to turn in, easy to catch, with a driving aid (on by default) that brakes before a corner you are about to overshoot.
-- **Tyres:** SOFT grips the most and wears out first, HARD lasts, MEDIUM is in between. WET tyres are the only ones that grip in the rain and they melt on a dry road. Grass clogs them, sliding and corners wear them.
-- **Pit stops:** call the stop (B, Y on a pad, PIT on touch) and the car is taken through the pit lane at the end of the lap and fitted with the tyres you picked (T, X, TYRES). It also mends the car: the more damage, the longer the stop.
+- **Qualifying:** before every race (unless the setup says SKIP) there is a five-minute session. Your car waits in its bay in the pit lane, nose to the lane, while the traffic monitor counts the cars on the track and in the pits and says how close in time each is to the moment you would be at the pit exit. Pick tyres, go out (the car is fitted with them, drives out of its bay and down the lane), make an out lap, then a timed lap, and come back in: the car reverses into its bay. The computer drivers go out as they like, some early, most together at the end. A lap begun before the flag still counts. The grid is the order of the best laps, and a driver with no time starts last. The starting grid screen shows the times.
+- **Tyres and the compulsory stop:** SOFT grips the most and wears out first, HARD lasts, MEDIUM is in between. WET tyres are the only ones that grip in the rain and they melt on a dry road. A set wears with the *distance of the race*, not with the laps you run, so a short race and a long one ask for different tyres; grass clogs them, and sliding and corners wear them more. In every race of two laps or more a stop for tyres is compulsory: finish without one and 30 seconds are added to your time. The computer drivers plan their stop by the tyres they started on, and fit what suits what is left.
+- **Pit stops:** call the stop (B, Y on a pad, PIT on touch) and the car is taken through the pit lane at the end of the lap, into the box of its team, and fitted with the tyres you picked (T, X, TYRES; a star marks the set the pit wall advises). It also mends the car: the more damage, the longer the stop. The two cars of a team share one box, so the computer driver whose team-mate is in the pit goes round again.
+- **Oil and debris:** a badly damaged car leaves oil behind it, the marshals now and then miss a spill, and a hard crash drops pieces of car on the road. Drive over oil or a piece and you spin (and the piece damages you). The computer drivers steer round what they see; a badge and the map warn you.
+- **Active aerodynamics and the battery:** on a straight with the throttle down the wings open by themselves (X: less drag, more top speed, less grip) and close for the brakes and the corners (Z); they stay shut in the rain. The battery charges under braking and when you lift, and the boost key (Space, Shift, RB or BOOST) deploys it for more power. Within a second of the car ahead, from the second lap, OVERTAKE MODE gives a lot more and drains the battery more slowly.
+- **Slipstream and trails:** staying behind a car on a straight gives you its wake (more speed and acceleration); every fast car leaves a faint line behind each tip of its rear wing, brighter the faster it goes, blue (violet in Overtake Mode) while it deploys the battery, with a flame at the tail; tyres leave marks on the road.
 - **Rain:** a wet road (about a third less grip), cars that slide, brake later and throw up spray, a rain light on every car and a wet look on the circuit. **Night:** floodlights along the road, headlight beams, brake lights. Both are set in the setup (TIME OF DAY, WEATHER), follow each circuit in AUTO (Singapore, Las Vegas, Qatar, Abu Dhabi, Bahrain and Jeddah race under the lights), and night can be switched in the pause menu. `?night` and `?rain` in the address force them.
-- **Slipstream, damage, setup:** staying behind a car gives its wake; knocks slow the car but never break it; wings and suspension trade top speed for grip, and the kerbs for the road.
-- **Circuits:** the real layouts, redrawn wider and gentler for an arcade car (see below), with grandstands on the start straight and the corners, a pit lane with a box for every team and, at Suzuka, the bridge.
+- **Damage, setup:** knocks slow the car but never break it; wings and suspension trade top speed for grip, and the kerbs for the road.
+- **Circuits:** the real layouts, redrawn for an arcade car (see below), with grandstands on the start straight and the corners, a pit lane (a fast lane, a working lane with a box for every team, and a bay and a garage door for every driver) on whichever stretch of the start straight has the room for it, and, at Suzuka, the bridge.
 - **Controls:** keyboard, any standard game pad (with rumble), and touch (a steering bar and buttons: the car accelerates by itself).
 
 | | Keyboard | Game pad | Touch |
@@ -23,8 +28,10 @@ F1 Feever is built on the engine of [Turbo Mayhem](https://pietrorosa77.github.i
 | Accelerate | W / ↑ | RT | automatic |
 | Brake, reverse | S / ↓ | LT | BRAKE |
 | Steer | A D / ← → | left stick or D-pad | the bar |
-| Pit stop | B or Space | Y | PIT |
+| Boost (battery) | Space / Shift | RB or LB | BOOST |
+| Pit stop, or out of the garage | B | Y | PIT |
 | Pit tyres | T | X | TYRES |
+| End a qualifying session (in the garage, twice) | Enter | A | END SESSION |
 | Reset the car | R | BACK | RESET |
 | Pause | P or Esc | START | ❚❚ |
 | Sound, frame rate | M, F | | |
@@ -33,7 +40,7 @@ Add `?mute` to the address to keep a page silent without touching the saved sett
 
 ## The circuits
 
-The layouts come from the open data of [bacinger/f1-circuits](https://github.com/bacinger/f1-circuits) (MIT licence, pinned revision, licence in [`public/circuit-license.txt`](./public/circuit-license.txt)). A real circuit is far too tight for a road as wide as an arcade one, so `scripts/arcade-circuits.mjs` relaxes each of them offline: the centreline is a springy rod that is pulled back to where the survey had it, may not bend tighter than the road needs and may not come near another part of the circuit. The result, in `src/game/arcade.json`, looks like the real circuit and can be driven. The pit lane, the grandstands and the scenery are placed at run time. Each circuit card in the menus links to the circuit's Grand Prix page on formula1.com and to its page in the [circuit guide](https://f1-circuits.com), for the photographs and the history.
+The layouts come from the open data of [bacinger/f1-circuits](https://github.com/bacinger/f1-circuits) (MIT licence, pinned revision, licence in [`public/circuit-license.txt`](./public/circuit-license.txt)). A real circuit is far too tight for a road as wide as an arcade one, so `scripts/arcade-circuits.mjs` relaxes each of them offline: the centreline is a springy rod that is pulled back to where the survey had it, may not bend tighter than the road needs and may not come near another part of the circuit. The result, in `src/game/arcade.json`, looks like the real circuit and can be driven. The roads are drawn in car widths (`TRACK_WIDTHS` in `src/game/data.ts`). The pit lane, the grandstands and the scenery are placed at run time: the pit lane goes where the start straight is straightest and has the most room, on the better side of it (a few circuits have a corner right after the line, and their lane is cramped), and the garages behind it are as deep as the room allows. Each circuit card in the menus links to the circuit's Grand Prix page on formula1.com and to its page in the [circuit guide](https://f1-circuits.com), for the photographs and the history.
 
 ```sh
 node scripts/import-circuits.mjs    # fetch the survey into src/game/layouts.json (needs Node and curl)
@@ -51,7 +58,7 @@ Inspired by the top-down view and the race strategy of [Warm Up (1991)](https://
 ```sh
 npm ci
 npm run dev       # the game, with window.__app for poking at it from the console
-npm test          # the circuits, the races, the pit stops, the season and the controls
+npm test          # the circuits, the races, qualifying, the rules of a race, the pit stops, the season and the controls
 npm run build     # type-check and build into dist/ (it also runs from dist/index.html on disk)
 npm run preview
 ```
@@ -59,7 +66,7 @@ npm run preview
 TypeScript, Vite and Canvas 2D, with no runtime dependencies. The simulation runs at a fixed 120 steps a second and the picture is interpolated from it; the circuit is painted once into tiles and the cars are pre-drawn sprites, so a frame costs a few milliseconds of script. `?fps` shows how long the game itself took (`cpu` update + render) next to the frame rate. The [Pages workflow](./.github/workflows/pages.yml) tests and builds before it publishes from `main`.
 
 ```
-src/game     the rules: circuits, cars, races, AI, pit stops, the season (no browser needed)
+src/game     the rules: circuits, cars, races, qualifying, hazards, AI, pit stops, the season (no browser needed)
 src/render   the picture: the circuit, the cars, weather, night, the HUD
 src/core     input, game pads, touch, audio, storage
 src/ui       the screens

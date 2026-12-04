@@ -16,7 +16,7 @@ export interface MusicOptions {
 
 export type Sfx =
   | 'bump' | 'wall' | 'hit' | 'spin' | 'repair'
-  | 'light' | 'beep' | 'go' | 'lap' | 'best' | 'finish' | 'pit' | 'gun' | 'siren'
+  | 'light' | 'beep' | 'go' | 'lap' | 'best' | 'finish' | 'pit' | 'gun' | 'siren' | 'boost'
   | 'move' | 'select' | 'buy' | 'error';
 
 export interface PlayOptions {
@@ -49,7 +49,7 @@ interface EngineChannel {
 }
 
 /** Minimum gap between two plays of the same effect (seconds) so crowded races stay readable. */
-const MIN_GAP: Partial<Record<Sfx, number>> = { hit: 0.05, bump: 0.08, wall: 0.1, spin: 0.3, gun: 0.03, light: 0.1 };
+const MIN_GAP: Partial<Record<Sfx, number>> = { hit: 0.05, bump: 0.08, wall: 0.1, spin: 0.3, gun: 0.03, light: 0.1, boost: 0.6 };
 
 const MUSIC_LEVEL: Record<MusicKind, number> = { menu: 0.6, race: 0.5 };
 /** Seconds an engine stays loaded (silent) after leaving the list of engines to hear. */
@@ -274,6 +274,11 @@ export class AudioEngine {
         break;
       case 'spin':
         this.tone('sawtooth', 520, 190, 0.55, 0.09 * v, 0, p);
+        break;
+      case 'boost':
+        // The battery deployed: a rising whoosh and a whine.
+        this.burst(0.4, 0.13 * v, 'bandpass', 700, 3400, 0, p);
+        this.tone('sine', 320, 900, 0.3, 0.07 * v, 0, p);
         break;
       case 'move':
         this.tone('square', 620, 620, 0.04, 0.07 * v);

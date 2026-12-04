@@ -26,11 +26,14 @@ describe('the keys', () => {
     expect(pressFor({ code: 'ArrowRight' }, true)).toBe('steerR');
   });
 
-  it('only call the pit stop, the tyres and the reset in a race, and pause, mute and confirm everywhere', () => {
+  it('only call the pit stop, the boost, the tyres and the reset in a race, and pause, mute and confirm everywhere', () => {
     expect(pressFor({ code: 'KeyB' }, true)).toBe('pit');
+    expect(pressFor({ code: 'Space' }, true)).toBe('boost');
+    expect(pressFor({ code: 'ShiftLeft' }, true)).toBe('boost');
     expect(pressFor({ code: 'KeyT' }, true)).toBe('tyre');
     expect(pressFor({ code: 'KeyR' }, true)).toBe('reset');
     expect(pressFor({ code: 'KeyB' }, false)).toBeNull();
+    expect(pressFor({ code: 'Space' }, false)).toBeNull();
     expect(pressFor({ code: 'Escape' }, true)).toBe('pause');
     expect(pressFor({ code: 'Enter' }, false)).toBe('confirm');
     expect(pressFor({ code: 'KeyM' }, false)).toBe('mute');
@@ -38,11 +41,13 @@ describe('the keys', () => {
 });
 
 describe('a game pad', () => {
-  it('drives with the triggers and the left stick, and asks for the pit stop with Y and the tyres with X', () => {
-    const state = readPad(pad({ axes: [-1, 0, 0, 0] }, [7, 3, 2, 9]))!;
+  it('drives with the triggers and the left stick, deploys the battery with a bumper, and asks for the pit stop with Y and the tyres with X', () => {
+    const state = readPad(pad({ axes: [-1, 0, 0, 0] }, [7, 3, 2, 9, 5]))!;
     expect(state.steer).toBe(-1);
-    for (const action of ['accel', 'pit', 'tyre', 'pause', 'left'] as const) expect(state.held.has(action)).toBe(true);
+    for (const action of ['accel', 'pit', 'tyre', 'pause', 'left', 'boost'] as const) expect(state.held.has(action)).toBe(true);
     expect(state.held.has('brake')).toBe(false);
+    expect(readPad(pad({}, [4]))!.held.has('boost')).toBe(true);
+    expect(readPad(pad({}, [0]))!.held.has('boost')).toBe(false);
   });
 
   it('ignores a stick that is only resting, lets the d-pad steer, and moves around the menus', () => {
@@ -64,7 +69,7 @@ describe('the touch controls', () => {
     it(`fit a ${w} by ${h} screen without overlapping`, () => {
       const layout = touchLayout(w, h, { pit: true, skip: true });
       const ids = layout.buttons.map((b) => b.id);
-      for (const id of ['brake', 'pit', 'tyre', 'pause', 'reset', 'skip']) expect(ids).toContain(id);
+      for (const id of ['brake', 'boost', 'pit', 'tyre', 'pause', 'reset', 'skip']) expect(ids).toContain(id);
       for (const b of layout.buttons) {
         expect(b.rect.x).toBeGreaterThanOrEqual(0);
         expect(b.rect.y).toBeGreaterThanOrEqual(0);
@@ -75,7 +80,7 @@ describe('the touch controls', () => {
         const r = layout.buttons.find((b) => b.id === id)!.rect;
         return controlAt(layout, r.x + r.w / 2, r.y + r.h / 2);
       };
-      for (const id of ['brake', 'pit', 'tyre', 'pause', 'reset']) expect(centre(id)).toBe(id);
+      for (const id of ['brake', 'boost', 'pit', 'tyre', 'pause', 'reset']) expect(centre(id)).toBe(id);
       expect(controlAt(layout, layout.steer.x + 10, layout.steer.y + layout.steer.h / 2)).toBe('steer');
     });
   }

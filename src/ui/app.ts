@@ -12,11 +12,12 @@ import { buildCircuit } from '../game/circuit';
 import { newSeason, nextRound as seasonRound, recordRound, seasonOver, type Season } from '../game/championship';
 import type { Setup } from '../game/data';
 import { GRID } from '../game/roster';
-import { DEFAULT_RACE, conditionsFor, createRace, roundSeed, type Conditions, type RaceSettings } from '../game/session';
+import { DEFAULT_RACE, conditionsFor, createQualifying, createRace, roundSeed, type Conditions, type RaceSettings } from '../game/session';
 import { RaceView } from '../render/raceView';
 import type { TouchView } from '../render/touchHud';
 import { createCreditsScreen } from './credits';
 import { clear } from './dom';
+import { createGridScreen } from './grid';
 import { createPaddockScreen } from './paddock';
 import { createPauseScreen } from './pause';
 import { createFinaleScreen, createResultsScreen, createStandingsScreen } from './results';
@@ -44,6 +45,8 @@ interface Current {
   round: number | null;
   /** The index of the circuit of a quick race. */
   circuit: number;
+  /** The grid a qualifying session made, from pole to the back (the cars by seat), or null while there has been none. */
+  grid: number[] | null;
 }
 
 const randomSeed = (): number => Math.floor(Math.random() * 0x7fffffff);
@@ -233,10 +236,11 @@ export class App implements AppApi {
     k.down = brake;
     k.left = i.isDown('steerL');
     k.right = i.isDown('steerR');
+    k.boost = i.isDown('boost') || !!pad?.held.has('boost') || !!touch?.held('boost');
     // The stick only takes over steering while it is moved, so the keys still work.
     const steer = pad?.steer ?? 0;
     k.stick = steer !== 0 ? steer : (touch?.steer(this.cfg.touchSteer) ?? null);
-    if (steer !== 0 || pad?.held.has('accel') || pad?.held.has('brake')) this.device = 'pad';
+    if (steer !== 0 || pad?.held.has('accel') || pad?.held.has('brake') || pad?.held.has('boost')) this.device = 'pad';
   }
 
   private resize(): void {
@@ -268,7 +272,7 @@ export class App implements AppApi {
     if (!view || !this.touchOn() || !view.race.humans.length) return null;
     const race = view.race;
     const pit = !!race.track.pit;
-    const skip = race.humansDone && race.phase === 'running';
+    const skip = (race.humansDone || race.canEndSession) && race.phase === 'running';
     const w = window.innerWidth;
     const h = window.innerHeight;
     const key = `${w}x${h}${pit ? 'p' : ''}${skip ? 's' : ''}`;
@@ -364,7 +368,7 @@ export class App implements AppApi {
           view.cycleTyre();
           break;
         case 'confirm':
-          if (view.race.humansDone) view.race.skip();
+          view.confirm();
           break;
         default:
           break;
@@ -555,6 +559,7 @@ export class App implements AppApi {
       seed: roundSeed(this.champion.seed, info.round),
       round: info.round,
       circuit: -1,
+      grid: null,
     };
     this.startRace();
   }
@@ -563,7 +568,7 @@ export class App implements AppApi {
     const event = CIRCUITS[Math.min(Math.max(0, circuit), CIRCUITS.length - 1)]!;
     const seed = randomSeed();
     this.champion = null;
-    this.current = { event, settings: { ...settings, setup: { ...settings.setup } }, conditions: this.conditions(event, settings, seed), seed, round: null, circuit };
+    this.current = { event, settings: { ...settings, setup: { ...settings.setup } }, conditions: this.conditions(event, settings, seed), seed, round: null, circuit, grid: null };
     this.startRace();
   }
 
@@ -580,13 +585,19 @@ export class App implements AppApi {
     this.mount(createFinaleScreen(this));
   }
 
-  /** Starts the race that was set up (`current`). The pause menu's RESTART starts it over, with the very same start. */
+  /**
+   * Starts what comes first of the race that was set up (`current`): the qualifying session that makes the grid, or the race itself
+   * once there is a grid. The pause menu's RESTART starts it over, with the very same start.
+   */
   private startRace(): void {
     const c = this.current;
     if (!c) return;
     const track = buildCircuit(c.event, c.settings.width);
     this.disposeView();
-    const race = createRace(track, c.settings, c.conditions, c.seed, { assist: this.cfg.aids });
+    const session = c.settings.qualifying === 'full' && !c.grid;
+    const race = session
+      ? createQualifying(track, c.settings, c.conditions, c.seed, { assist: this.cfg.aids })
+      : createRace(track, c.settings, c.conditions, c.seed, { assist: this.cfg.aids, grid: c.grid ?? undefined });
     this.night = c.conditions.night;
     this.view = new RaceView(race, {
       audio: this.audio,
@@ -603,14 +614,26 @@ export class App implements AppApi {
     this.raceEnded = false;
     this.releaseControls();
     this.hideUi();
-    // Each kind of track has its own song, and a race at night has the night one; its intro is timed to end as the lights go out.
+    // Each kind of track has its own song, and a race at night has the night one; its intro is timed to end as the lights go out
+    // (a session has no lights: its song starts at once).
     const songId = c.conditions.night ? 'neon' : THEME_SONG[track.theme];
     const intro = loadSong(songId).introSeconds;
-    this.music('race', { song: songId, fresh: true, leadIn: Math.max(0, race.goAt - intro - 0.12) });
+    this.music('race', { song: songId, fresh: true, leadIn: session ? 0 : Math.max(0, race.goAt - intro - 0.12) });
   }
 
   restartRace(): void {
     this.startRace();
+  }
+
+  startFromGrid(): void {
+    this.startRace();
+  }
+
+  endSession(): void {
+    const view = this.view;
+    if (!view || view.race.kind !== 'qualifying') return;
+    this.resume();
+    view.race.skip();
   }
 
   /* ----------------------------------------------------------- race ending */
@@ -625,8 +648,26 @@ export class App implements AppApi {
     }
     if (this.raceEnded) {
       this.endTimer -= dt;
-      if (this.endTimer <= 0) this.finishRace();
+      if (this.endTimer <= 0) {
+        if (view.race.kind === 'qualifying') this.finishSession();
+        else this.finishRace();
+      }
     }
+  }
+
+  /** The qualifying session is over: the grid screen shows how it went, and the race starts from there. */
+  private finishSession(): void {
+    const view = this.view;
+    const c = this.current;
+    if (!view || !c) return;
+    const race = view.race;
+    c.grid = race.gridFromSession();
+    this.mode = 'results';
+    view.paused = true;
+    this.raceEnded = false;
+    this.backdrop(true);
+    this.mount(createGridScreen(this, { entries: race.qualifyingResults(), event: c.event, driver: c.settings.driver, length: race.sessionLength }));
+    this.music('menu');
   }
 
   private finishRace(): void {
@@ -663,7 +704,7 @@ export class App implements AppApi {
   private pause(): void {
     if (this.mode !== 'race' || this.paused || !this.view) return;
     this.freeze();
-    this.mount(createPauseScreen(this, { quick: this.current?.round === null }));
+    this.mount(createPauseScreen(this, { quick: this.current?.round === null, session: this.view.race.kind === 'qualifying' }));
   }
 
   /** Stops the race and the sound of it; whatever menu comes next is up to the caller. */

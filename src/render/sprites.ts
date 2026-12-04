@@ -62,7 +62,7 @@ export function makeNoiseTile(base: string, specks: string[], seed: number, size
 
 /* --------------------------------------------------------------------- cars */
 
-export const SPRITE_SCALE = 3;
+export const SPRITE_SCALE = 2;
 const SPRITE_PAD = 8;
 
 /** Who a car belongs to, for painting it: the team's colours, the driver's helmet and number. */
@@ -139,7 +139,7 @@ export function paintCarBody(ctx: CanvasRenderingContext2D, look: CarLook): void
   paintFormula(kit);
   traceBody(ctx);
   ctx.strokeStyle = 'rgba(0,0,0,0.65)';
-  ctx.lineWidth = 0.9;
+  ctx.lineWidth = 0.9 * (L / 50);
   ctx.stroke();
 }
 

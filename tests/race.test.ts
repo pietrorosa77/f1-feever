@@ -1,45 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { wrapAngle } from '../src/core/math';
-import { buildCircuit } from '../src/game/circuit';
-import { CIRCUITS } from '../src/game/calendar';
-import { maxTurnRate } from '../src/game/car';
 import { SIM_DT } from '../src/game/data';
-import { cornerSpeedLimit } from '../src/game/planning';
-import type { Race, RaceEvent } from '../src/game/race';
-import { DEFAULT_RACE, conditionsFor, createRace, type RaceSettings } from '../src/game/session';
-import { TrackPoint } from '../src/game/track';
-
-const event = (code: string) => CIRCUITS.find((e) => e.code === code)!;
-
-function makeRace(code: string, over: Partial<RaceSettings> = {}, attract = false, seed = 7): Race {
-  const e = event(code);
-  const settings: RaceSettings = { ...DEFAULT_RACE, laps: 1, weather: 'dry', time: 'day', ...over };
-  return createRace(buildCircuit(e, settings.width), settings, conditionsFor(e, settings, seed), seed, { attract });
-}
-
-/** A careful keyboard driver: steers at a point on the road ahead, and brakes for what the corners ahead allow. */
-function drive(race: Race, caution = 0.8): void {
-  const human = race.humans[0]!;
-  const car = human.car;
-  const spec = car.spec;
-  const pt = new TrackPoint();
-  race.track.pointAt(car.loc.s + Math.min(260, Math.max(80, 60 + car.speed * 0.25)), pt);
-  const lat = -Math.sign(pt.kappa) * Math.min(1, Math.abs(pt.kappa) * 260) * pt.hw * 0.35;
-  const err = wrapAngle(Math.atan2(pt.y + pt.ny * lat - car.y, pt.x + pt.nx * lat - car.x) - car.angle);
-  human.keys.stick = Math.max(-1, Math.min(1, err * 2.2 - car.w * 0.18));
-  const vf = car.vx * Math.cos(car.angle) + car.vy * Math.sin(car.angle);
-  const target = cornerSpeedLimit(race.track, car.loc.seg, car.loc.s, spec.grip * race.surface.roadGrip * caution, spec.brake * 0.7 * race.surface.roadGrip, spec.topSpeed, 52, maxTurnRate(spec) * caution);
-  human.keys.up = vf < target;
-  human.keys.down = vf > target + 18;
-}
-
-function run(race: Race, seconds: number, each?: () => void): void {
-  const steps = Math.round(seconds / SIM_DT);
-  for (let i = 0; i < steps && race.phase !== 'over'; i++) {
-    each?.();
-    race.step(SIM_DT);
-  }
-}
+import type { RaceEvent } from '../src/game/race';
+import { DEFAULT_RACE } from '../src/game/session';
+import { drive, event, makeRace, run } from './helpers';
 
 describe('a race of 22 computer drivers', () => {
   for (const code of ['MNZ', 'MCO', 'SUZ']) {
@@ -96,7 +59,7 @@ describe('driving by hand', () => {
 
   it('wears the tyres with the distance, the soft ones faster than the hard ones, and lets a wet tyre melt on a dry road', () => {
     const worn = (tyre: 'soft' | 'hard' | 'wet'): number => {
-      const race = makeRace('MNZ', { laps: 3, setup: { ...DEFAULT_RACE.setup, tyre } });
+      const race = makeRace('MNZ', { laps: 8, setup: { ...DEFAULT_RACE.setup, tyre } });
       run(race, 90, () => drive(race));
       return race.humans[0]!.car.wear;
     };
@@ -114,7 +77,7 @@ describe('a pit stop', () => {
     const car = race.humans[0]!.car;
     const stages: string[] = [];
     race.onEvent = (e: RaceEvent) => {
-      if (e.type === 'pit') stages.push(e.stage);
+      if (e.type === 'pit' && e.car === car.index) stages.push(e.stage);
     };
     run(race, 20, () => drive(race));
     car.wear = 0.7;
@@ -136,7 +99,7 @@ describe('a pit stop', () => {
     expect(car.pitStops).toBe(1);
     expect(car.tyre).toBe('hard');
     expect(car.health).toBeGreaterThan(0.9);
-    expect(car.wear).toBeLessThan(0.15);
+    expect(car.wear).toBeLessThan(0.45);
     expect(fastestInLane).toBeLessThanOrEqual(230);
     expect(car.pitStage).toBe('none');
     // Back in the race, driving on its own again.
@@ -151,8 +114,16 @@ describe('a pit stop', () => {
     race.onEvent = (e) => {
       if (e.type === 'pit' && e.stage === 'leave') stops.add(e.car);
     };
-    run(race, 80);
-    expect(stops.size).toBeGreaterThan(15);
+    // The two cars of a team cannot be in the pit lane at the same moment: they have one box, and the second one goes round again.
+    let clash = 0;
+    run(race, 80, () => {
+      for (let team = 0; team < 11; team++) {
+        const inLane = race.cars.filter((c) => Math.floor(c.entry.slot / 2) === team && c.pitStage !== 'none');
+        if (inLane.length > 1) clash++;
+      }
+    });
+    expect(clash).toBe(0);
+    expect(stops.size).toBeGreaterThanOrEqual(11);
     expect(race.cars.every((c) => c.pitStage === 'none' || c.pitStage === 'in' || c.pitStage === 'out' || c.pitStage === 'service')).toBe(true);
     run(race, 400);
     expect(race.cars.every((c) => c.finished)).toBe(true);

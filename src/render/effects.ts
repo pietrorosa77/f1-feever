@@ -1,10 +1,11 @@
 import { TAU, clamp } from '../core/math';
 import type { Car } from '../game/car';
+import { CAR_SCALE } from '../game/data';
 import type { Race, RaceEvent } from '../game/race';
 import { SkidTrails, type Trail } from './skidMarks';
 import type { ViewRect } from './trackView';
 
-type Kind = 'smoke' | 'spark' | 'dust' | 'spray' | 'splash' | 'debris' | 'flash' | 'ring';
+type Kind = 'smoke' | 'spark' | 'dust' | 'spray' | 'splash' | 'debris' | 'flash' | 'ring' | 'streak';
 
 interface Particle {
   kind: Kind;
@@ -25,6 +26,12 @@ interface Particle {
 
 const MAX_PARTICLES = 1500;
 const rnd = (a: number, b: number): number => a + Math.random() * (b - a);
+/** The particles were made for a car 50 long: the puffs and the pieces grow with the car. */
+const S = CAR_SCALE;
+/** How many points a car's wake keeps, how far apart in time they are (seconds), and the speed below which a car leaves none. */
+const WAKE_POINTS = 14;
+const WAKE_EVERY = 0.032;
+const WAKE_SPEED = 260;
 
 /** A soft round puff of one colour, made once: smoke and spray are drawn from it, which is cheaper than a gradient each and has no hard edge. */
 const puffs = new Map<string, HTMLCanvasElement>();
@@ -54,10 +61,13 @@ export class Effects {
   private count = 0;
   private readonly additive: Particle[] = [];
   private readonly skids = new SkidTrails();
+  /** The path of the rear wing tips of every car, which the wake behind it is drawn from. */
+  private readonly wakes: { pts: Float32Array; count: number; clock: number }[] = [];
 
   clear(): void {
     this.count = 0;
     this.skids.clear();
+    for (const w of this.wakes) w.count = 0;
   }
 
   /** The tyre marks made since the last call, to be printed into the ground. */
@@ -103,9 +113,9 @@ export class Effects {
           this.spawn('spark', e.x, e.y, Math.cos(a) * s, Math.sin(a) * s, rnd(0.15, 0.4), 2, 0, '#ffc857', 1, 2.5);
         }
         if (e.strength > 160) {
-          for (let i = 0; i < 3; i++) this.spawn('dust', e.x, e.y, rnd(-50, 50), rnd(-50, 50), rnd(0.4, 0.8), 6, 22, '#c8c0b0', 0.55);
+          for (let i = 0; i < 3; i++) this.spawn('dust', e.x, e.y, rnd(-50, 50), rnd(-50, 50), rnd(0.4, 0.8), 6 * S, 22 * S, '#c8c0b0', 0.55);
           for (let i = 0; i < 4; i++) {
-            const p = this.spawn('debris', e.x, e.y, rnd(-220, 220), rnd(-220, 220), rnd(0.6, 1.2), rnd(1.5, 3), 0, '#1d1d22', 1, 1.6);
+            const p = this.spawn('debris', e.x, e.y, rnd(-220, 220), rnd(-220, 220), rnd(0.6, 1.2), rnd(1.5, 3) * S, 0, '#1d1d22', 1, 1.6);
             if (p) {
               p.rot = rnd(0, TAU);
               p.vr = rnd(-12, 12);
@@ -115,7 +125,24 @@ export class Effects {
         break;
       }
       case 'respawn':
-        this.spawn('ring', e.x, e.y, 0, 0, 0.6, 14, 120, '#ffffff', 0.8);
+        this.spawn('ring', e.x, e.y, 0, 0, 0.6, 14 * S, 120 * S, '#ffffff', 0.8);
+        break;
+      case 'spin':
+        // Oil flies up in dark drops, a piece of car in sparks; either way the car throws up a cloud.
+        if (e.cause === 'oil') {
+          for (let i = 0; i < 9; i++) {
+            const a = Math.random() * TAU;
+            const s = rnd(40, 170);
+            this.spawn('smoke', e.x, e.y, Math.cos(a) * s, Math.sin(a) * s, rnd(0.45, 0.9), 4 * S, 6 * S, '#15131c', 0.7, 1.8);
+          }
+          this.spawn('ring', e.x, e.y, 0, 0, 0.7, 10 * S, 70 * S, '#8d8fe0', 0.55);
+        } else {
+          for (let i = 0; i < 12; i++) {
+            const a = Math.random() * TAU;
+            const s = rnd(120, 340);
+            this.spawn('spark', e.x, e.y, Math.cos(a) * s, Math.sin(a) * s, rnd(0.15, 0.4), 2, 0, '#ffc857', 1, 2.5);
+          }
+        }
         break;
       default:
         break;
@@ -166,17 +193,32 @@ export class Effects {
         const wy = ry + c * lateral * side;
         this.skids.add(wheel + k, wx, wy, (0.18 + 0.3 * car.skid) * (rain ? 0.4 : 1));
         if (near && Math.random() < dt * 38 * car.skid) {
-          this.spawn('smoke', wx, wy, rnd(-12, 12) - car.vx * 0.05, rnd(-12, 12) - car.vy * 0.05, rnd(0.45, 0.9), 5, 16, rain ? '#cdd9e6' : '#e4e4e8', 0.4 * car.skid + 0.1);
+          this.spawn('smoke', wx, wy, rnd(-12, 12) - car.vx * 0.05, rnd(-12, 12) - car.vy * 0.05, rnd(0.45, 0.9), 5 * S, 16 * S, rain ? '#cdd9e6' : '#e4e4e8', 0.4 * car.skid + 0.1);
         }
       });
     } else {
       this.skids.end(wheel);
       this.skids.end(wheel + 1);
     }
+    this.updateWake(car, dt, near);
     if (!near) return;
 
     if (car.offroad && car.speed > 130 && Math.random() < dt * 40) {
-      this.spawn('dust', rx, ry, rnd(-25, 25), rnd(-25, 25), rnd(0.5, 1), 5, 18, dustColor, 0.45);
+      this.spawn('dust', rx, ry, rnd(-25, 25), rnd(-25, 25), rnd(0.5, 1), 5 * S, 18 * S, dustColor, 0.45);
+    }
+
+    // A car that has lost it on oil or debris smokes from every tyre.
+    if (car.spin > 0 && Math.random() < dt * 70) {
+      this.spawn('smoke', car.x + rnd(-half, half) * 0.6, car.y + rnd(-half, half) * 0.6, rnd(-30, 30), rnd(-30, 30), rnd(0.5, 1), 6 * S, 18 * S, rain ? '#cdd9e6' : '#d8d8de', 0.5);
+    }
+
+    // The air rushing past a car in the slipstream of the one ahead: streaks along its flanks, going the other way.
+    if (car.draft > 0.3 && car.speed > 200 && Math.random() < dt * 46 * car.draft) {
+      const along = rnd(-0.2, 0.55) * car.spec.length;
+      const side = (Math.random() < 0.5 ? -1 : 1) * rnd(0.7, 1.5) * car.spec.width * 0.5;
+      const px = car.x + c * along - s * side;
+      const py = car.y + s * along + c * side;
+      this.spawn('streak', px, py, -c * car.speed * 0.9, -s * car.speed * 0.9, rnd(0.14, 0.26), 2, 0, '#bfe6ff', 0.5);
     }
 
     // The spray a car throws up in the rain, from behind its wheels: a cloud that hangs where the car has been.
@@ -186,7 +228,7 @@ export class Effects {
         if (Math.random() >= rate * 0.5) continue;
         const wx = rx - s * lateral * side * 0.8;
         const wy = ry + c * lateral * side * 0.8;
-        this.spawn('spray', wx, wy, -c * rnd(10, 60) + rnd(-18, 18), -s * rnd(10, 60) + rnd(-18, 18), rnd(0.5, 0.95), 4, rnd(26, 44), '#dbe6f3', 0.26 * clamp(0.4 + car.speed / 500, 0.4, 1), 1.4);
+        this.spawn('spray', wx, wy, -c * rnd(10, 60) + rnd(-18, 18), -s * rnd(10, 60) + rnd(-18, 18), rnd(0.5, 0.95), 4 * S, rnd(26, 44) * S, '#dbe6f3', 0.26 * clamp(0.4 + car.speed / 500, 0.4, 1), 1.4);
       }
     }
 
@@ -196,7 +238,7 @@ export class Effects {
       const rate = (0.5 - health) * 90;
       if (Math.random() < dt * rate) {
         const g = 30 + 10 * Math.floor(rnd(0, 5));
-        this.spawn('smoke', car.x + c * half * 0.3, car.y + s * half * 0.3, rnd(-14, 14), rnd(-14, 14), rnd(0.6, 1.2), 5, 14, `rgb(${g},${g},${g})`, 0.65);
+        this.spawn('smoke', car.x + c * half * 0.3, car.y + s * half * 0.3, rnd(-14, 14), rnd(-14, 14), rnd(0.6, 1.2), 5 * S, 14 * S, `rgb(${g},${g},${g})`, 0.65);
       }
     }
     // The wheel guns at a stop.
@@ -205,6 +247,34 @@ export class Effects {
       const axle = Math.random() < 0.5 ? 1 : -1;
       this.spawn('spark', car.x + c * half * 0.6 * axle - s * lateral * side * 1.3, car.y + s * half * 0.6 * axle + c * lateral * side * 1.3, rnd(-90, 90), rnd(-90, 90), rnd(0.12, 0.25), 2, 0, '#ffe08a', 1, 2);
     }
+  }
+
+  /** Remembers where the tips of the rear wing have been, for the wake: a line behind each tip that fades away. */
+  private updateWake(car: Car, dt: number, near: boolean): void {
+    const wake = (this.wakes[car.index] ??= { pts: new Float32Array(WAKE_POINTS * 4), count: 0, clock: 0 });
+    if (!near || car.speed < WAKE_SPEED || car.pitStage !== 'none' || car.spin > 0) {
+      wake.count = 0;
+      wake.clock = 0;
+      return;
+    }
+    const c = Math.cos(car.angle);
+    const s = Math.sin(car.angle);
+    const tail = car.spec.length * 0.5;
+    const tip = car.spec.width * 0.44;
+    const x = car.x - c * tail;
+    const y = car.y - s * tail;
+    wake.clock += dt;
+    if (wake.count === 0 || wake.clock >= WAKE_EVERY) {
+      wake.clock = 0;
+      wake.pts.copyWithin(4, 0, (WAKE_POINTS - 1) * 4);
+      wake.count = Math.min(WAKE_POINTS, wake.count + 1);
+    }
+    // The newest point is always where the car is now, so the wake stays joined to it.
+    const p = wake.pts;
+    p[0] = x - s * tip;
+    p[1] = y + c * tip;
+    p[2] = x + s * tip;
+    p[3] = y - c * tip;
   }
 
   /** Drops landing on the road in view: little rings that open and fade. */
@@ -297,12 +367,61 @@ export class Effects {
           ctx.stroke();
           break;
         }
+        case 'streak': {
+          ctx.globalAlpha = p.alpha * Math.min(1, p.life * 8) * (1 - t * 0.5);
+          ctx.strokeStyle = p.color;
+          ctx.lineWidth = p.size;
+          ctx.beginPath();
+          ctx.moveTo(p.x, p.y);
+          ctx.lineTo(p.x + p.vx * 0.075, p.y + p.vy * 0.075);
+          ctx.stroke();
+          break;
+        }
         default:
           break;
       }
     }
     ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = 1;
+  }
+
+  /**
+   * The wake behind each fast car: a faint line behind each tip of its rear wing, like the vortices the wing leaves in the air. It is
+   * brighter the faster the car goes, and blue (violet in Override) while the car deploys its battery.
+   */
+  drawWakes(ctx: CanvasRenderingContext2D, view: ViewRect, race: Race): void {
+    const m = 120;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (const car of race.cars) {
+      const wake = this.wakes[car.index];
+      if (!wake || wake.count < 2) continue;
+      if (car.x < view.x0 - m || car.x > view.x1 + m || car.y < view.y0 - m || car.y > view.y1 + m) continue;
+      const power = clamp((car.speed - WAKE_SPEED) / 320, 0, 1);
+      const boosting = car.boost > 0.2;
+      const rgb = boosting ? (car.overtake ? '214,140,255' : '120,225,255') : race.weather === 'rain' ? '220,232,246' : '255,255,255';
+      const alpha = (race.weather === 'rain' ? 0.1 : 0.07) + 0.16 * power + (boosting ? 0.22 * car.boost : 0);
+      ctx.lineWidth = (boosting ? 3.2 : 2.2) * (S / 2.2) * (1 + (boosting ? car.boost : 0));
+      const last = wake.count - 1;
+      for (let side = 0; side < 2; side++) {
+        const p = wake.pts;
+        const x0 = p[side * 2]!;
+        const y0 = p[side * 2 + 1]!;
+        const x1 = p[last * 4 + side * 2]!;
+        const y1 = p[last * 4 + side * 2 + 1]!;
+        const g = ctx.createLinearGradient(x0, y0, x1, y1);
+        g.addColorStop(0, `rgba(${rgb},${alpha})`);
+        g.addColorStop(1, `rgba(${rgb},0)`);
+        ctx.strokeStyle = g;
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        for (let i = 1; i <= last; i++) ctx.lineTo(p[i * 4 + side * 2]!, p[i * 4 + side * 2 + 1]!);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
   }
 }
 
