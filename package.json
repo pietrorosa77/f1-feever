@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Corse arcade a ruote scoperte con visuale dall'alto e griglia 2026",
+  "description": "Arcade Formula 1 racing in the browser, built on the Turbo Mayhem engine: 22 cars, 26 circuits, rain, night racing and a 23-race championship",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

@@ -1,84 +1,1629 @@
 :root {
-  color-scheme:dark; font: 16px/1.45 "Segoe UI",system-ui,sans-serif;
-  --bg:#10191e;--panel:#1b292e;--line:#3a4b4d;--ink:#eef1e6;--mute:#afbfbb;--lime:#d9fa83;--mono:ui-monospace,Consolas,monospace;
-  background:var(--bg);color:var(--ink);
+  color-scheme: dark;
+  --bg: #0a0d16;
+  --panel: rgba(13, 17, 31, 0.9);
+  --line: rgba(255, 255, 255, 0.12);
+  --text: #f2f5ff;
+  --dim: rgba(242, 245, 255, 0.62);
+  --accent: #ff7a1a;
+  --accent2: #ffd23f;
+  --cyan: #37d4ff;
+  --good: #5dff9a;
+  --bad: #ff5d5d;
+  --font: "Segoe UI", "Trebuchet MS", system-ui, -apple-system, Roboto, Arial, sans-serif;
 }
-*{box-sizing:border-box}
-body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 87% 2%,#233532 0,transparent 48%),linear-gradient(115deg,#162027,#10191d 52%,#19252b)}
-button,select{font:inherit;color:inherit}button,select,summary{cursor:pointer}
-button{border:1px solid var(--line);border-radius:.35rem;background:#253339;padding:.46rem .8rem;font-weight:650}
-button:hover,a:hover{color:var(--lime)}button:hover{border-color:#879e8b}button:focus-visible,select:focus-visible,summary:focus-visible,a:focus-visible{outline:3px solid #e8ff99;outline-offset:3px}
-a{color:#d9e7d7;text-underline-offset:.2em}a:hover{text-decoration:underline}
-.shell{width:min(100%,69rem);margin:auto;padding:0 clamp(1rem,4vw,2.7rem) 1.6rem}
-.topnav,.topnav>div,.brandlink,.section-head,.small,.mast,.mast-stat,.selectors,.drivercard,.engine,.seasonline,.tracklinks,footer,.setup summary,.setupfields,.pauseopts{display:flex;align-items:center}
-.topnav{justify-content:space-between;padding:1.1rem 0;border-bottom:1px solid var(--line)}
-.topnav>div{gap:.55rem}.topnav button{font-size:.77rem;background:transparent;padding:.38rem .66rem}
-.brandlink{gap:.75rem;text-decoration:none;font-weight:700;font-size:.81rem}
-.bug{display:inline-block;background:var(--lime);color:#182323;font:bold italic 1.13rem/.95 var(--mono);letter-spacing:-.15em;padding:.38rem .6rem .38rem .37rem;transform:skewX(-11deg)}
-.mast{justify-content:space-between;gap:1rem;margin:clamp(1.2rem,4vh,2.6rem) 0 1.55rem}
-.eyebrow,.small,.hudcap,.techlabel,.model small,.engine>span,.keyhint,.mast-stat span,footer,.lapstrip small,#cue,.telemetry>small,.meters,.racebrand,.venue span,.routeinfo>span:last-child,.drivercard a,.tracklinks a,.text-btn,.startlights+span{font:700 .69rem/1.4 var(--mono);letter-spacing:.085em}
-.eyebrow{margin:0;color:var(--lime)}.eyebrow i,.small i,.racebrand i{display:inline-block;width:.45rem;height:.45rem;border-radius:50%;background:var(--lime);margin-right:.5rem}
-h1{font-size:clamp(3.2rem,6.6vw,5.25rem);line-height:.98;letter-spacing:-.075em;margin:.2rem 0 .55rem;font-weight:900}h1 em{font-weight:850}h1 b{color:var(--lime)}
-.mast p:last-child,.muted,.setup p,.results>p:not(.eyebrow){color:var(--mute);margin:0;font-size:.91rem}
-.mast-stat{gap:.65rem;align-self:end;color:var(--mute)}.mast-stat b{font:italic 800 2.8rem/1 system-ui;color:#d4dfca;letter-spacing:-.085em}
-.desk{display:grid;grid-template-columns:1.07fr 1fr;gap:1rem}.panel{background:linear-gradient(145deg,#223036,#1a272d);border:1px solid var(--line);border-radius:.65rem;overflow:hidden}
-.garage,.booking{padding:1rem 1.15rem}.section-head,.engine,.tracklinks,.seasonline,footer{justify-content:space-between;gap:.5rem}
-.section-head{padding-bottom:.8rem;border-bottom:1px solid var(--line);margin-bottom:.8rem}.small{color:#b4c3bf;font-size:.62rem}.small i{width:.32rem;height:.32rem}
-.selectors,.setupfields{gap:.7rem;align-items:flex-end}.field{display:flex;flex-direction:column;gap:.24rem;color:var(--mute);font-size:.76rem;font-weight:600;flex:1;min-width:0}
-select{max-width:100%;width:100%;padding:.46rem .43rem;border:1px solid #506164;border-radius:.28rem;background:#19262c;color:var(--ink);font-weight:600;font-size:.88rem}
-select:disabled{opacity:.7;cursor:default}
-.carstage,.eventcard{position:relative;isolation:isolate;overflow:hidden;background-color:#203039;background-image:linear-gradient(#abcbba0c 1px,transparent 1px),linear-gradient(90deg,#abcbba0c 1px,transparent 1px);background-size:1.3rem 1.3rem;border:1px solid #3b5055;border-radius:.35rem}
-.carstage{height:clamp(10.3rem,20vh,13.2rem);margin:.85rem 0 .6rem;border-left:3px solid var(--paint)}
-.carstage::before{content:"";position:absolute;inset:0;background:linear-gradient(150deg,transparent 15%,#4a606044 50%,transparent 80%)}
-.carstage canvas{position:absolute;width:68%;height:auto;max-height:91%;object-fit:contain;top:48%;left:58%;transform:translate(-50%,-50%) rotate(-12deg);filter:drop-shadow(.28rem .7rem .4rem #050c128a)}
-.ghost-no{position:absolute;top:-.14em;right:.04em;font:italic 900 clamp(6.7rem,11vw,9rem)/1 system-ui;color:#95aaa81c;letter-spacing:-.095em}
-.techlabel{position:absolute;top:.7rem;left:.8rem;color:#c1d0c8;font-size:.61rem}
-.blueprint-cross{position:absolute;color:#93aaa3;font:1rem/1 var(--mono)}.cross-a{left:6%;top:43%}.cross-b{right:4%;bottom:14%}
-.model{position:absolute;bottom:.6rem;left:.75rem}.model small,.drivercard strong,.routeinfo strong,.routeinfo>span,.model strong,.engine b{display:block}
-.model small,.engine>span{font-size:.6rem;color:var(--mute)}.model strong{font:italic 800 1.65rem/1.1 system-ui;letter-spacing:-.06em}
-.drivercard{gap:.85rem;padding:.1rem 0 .45rem}.helmet{width:5.7rem;height:4.15rem;background:#26383c;border:1px solid var(--line);border-radius:.3rem}
-.drivercard .eyebrow{font-size:.59rem;color:var(--trim)}.drivercard strong{font-size:1.23rem;letter-spacing:-.03em}.drivercard a,.tracklinks a{font-size:.62rem;letter-spacing:.035em}
-.engine{padding-top:.6rem;border-top:1px solid var(--line);font-size:.73rem}.engine b{display:inline;font:700 .8rem/1 system-ui;letter-spacing:normal;color:var(--ink);margin-left:.5rem}
-.modes{display:flex;background:#131f24;border:1px solid var(--line);padding:.16rem;border-radius:.36rem;margin-bottom:.67rem}
-.modes button{flex:1;border:0;background:transparent;color:var(--mute);font-size:.85rem}.modes button[aria-pressed=true]{color:#e5f7c7;background:#354942}
-.eventcard{display:grid;grid-template-columns:1.02fr 1.3fr;gap:.4rem;align-items:center;padding:.5rem .85rem;margin:.63rem 0 .22rem;height:6.25rem}
-.routeinfo{z-index:1}.routeinfo .eyebrow{font-size:.57rem}.routeinfo strong{font-size:clamp(1.1rem,2.3vw,1.5rem);line-height:1.02;margin:.26rem 0;font-weight:780}.routeinfo>span:last-child{font-size:.64rem;color:var(--mute)}
-.trace{width:100%;height:100%;min-height:0;max-height:5.2rem}.trace path{fill:none;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}.trace-shadow{stroke:#112323;stroke-width:6}.trace-line{stroke:var(--lime);stroke-width:2}
-.tracklinks{margin-bottom:.65rem}.tracklinks a{color:var(--mute)}.launch{width:100%;background:var(--lime);color:#182421;border:1px solid #d5ef8c;margin-top:.85rem;padding:.66rem .95rem;text-align:left;display:flex;justify-content:space-between;align-items:center;font-size:1.04rem}
-.launch:hover{background:#e8ffab;color:#172222}.launch span{font-size:1.3rem;line-height:1}
-.text-btn{border:0;background:none;color:var(--mute);font-size:.62rem;padding:.45rem 0 0}.seasonline{min-height:3.1rem;font-size:.85rem}.seasonline button,.pauseopts button{font-size:.75rem}
-.setup{margin-top:.85rem;padding:.72rem 1rem}.setup summary{position:relative;justify-content:space-between;gap:.5rem;list-style:none;padding-right:1.45rem}.setup summary::-webkit-details-marker{display:none}.setup summary::after{content:"+";position:absolute;right:0;font:1.25rem/1 var(--mono);color:var(--lime)}.setup[open] summary::after{content:"−"}
-.setup summary b{font-size:.78rem;color:var(--mute)}.setupfields{margin:.8rem 0 .55rem}.setup p{font-size:.79rem}
-.keyhint{color:var(--mute);font-size:.65rem;letter-spacing:.025em;margin:.85rem 0}
-kbd{display:inline-block;border:1px solid #516364;border-bottom-width:2px;border-radius:.22rem;padding:0 .28rem;color:#e0e6d9}
-footer{color:#99ada8;border-top:1px solid var(--line);padding:.8rem 0 0;font-size:.58rem;margin-top:1rem}#notice:not(:empty){border-left:3px solid #f1ac6c;padding:.45rem .7rem;color:#ffce96}
-dialog{color:var(--ink);width:min(92vw,34rem);max-height:84dvh;background:#203036;border:1px solid #648078;border-radius:.65rem;padding:1.25rem;box-shadow:0 1.4rem 5rem #09121788}
-dialog::backdrop{background:#091217bc}dialog h2,.results h2{margin:.25rem 0 .7rem;font-size:1.8rem;letter-spacing:-.045em}dialog p,.guide{font-size:.91rem;color:#d2ddd8}dialog .secondary{margin:.4rem .3rem 0 0}
-.secondary{background:#374a43;color:#e4efcf}.guide{display:grid;grid-template-columns:auto 1fr;gap:.55rem .85rem}.guide dt{font-weight:750;color:var(--lime)}.guide dd{margin:0}.pauseopts{gap:.6rem;flex-wrap:wrap;margin-bottom:.6rem}
-.results>.eyebrow{margin-top:1.75rem}.results .launch{width:auto;display:inline-flex;gap:1rem;margin-right:.5rem}.results h2{margin-top:1.6rem}.classification{list-style:none;padding:0;max-width:42rem;border:1px solid var(--line);border-radius:.4rem;overflow:hidden}
-.classification li{display:grid;grid-template-columns:2.6rem 1fr auto;align-items:center;gap:.5rem;padding:.38rem .68rem;background:#243339;font-size:.85rem;border-top:1px solid var(--line)}.classification li:first-child{border-top:0}.classification li>b,.classification li strong{font:700 .77rem var(--mono)}.classification .you{background:#334a3c;color:var(--lime)}.classification small{color:var(--mute);font-size:.66rem;margin-left:.45rem}
-body.racing{overflow:hidden;background:#354b42}.raceview{position:fixed;inset:0;overflow:hidden;isolation:isolate;user-select:none;touch-action:none}
-#surface{display:block;width:100%;height:100%}.racehead,.timing,.lapstrip,.mapbox,.telemetry,#cue{position:absolute;pointer-events:none;color:#f0f3e7;background:#16252ce8;border:1px solid #82908a8c;border-radius:.29rem}
-.racehead{left:max(.85rem,env(safe-area-inset-left));right:max(.85rem,env(safe-area-inset-right));top:max(.72rem,env(safe-area-inset-top));display:flex;align-items:center;gap:.8rem;padding:.32rem .48rem .32rem .7rem;border-top:2px solid #d6f280}
-.racebrand{font-size:.78rem;white-space:nowrap}.racebrand b{color:var(--lime)}.racebrand i{width:.35rem;height:.35rem}.venue{font-size:.78rem;font-weight:650;color:#d2dcd4}.venue span{font-size:.57rem;color:#a6bab6}
-.toolbar{margin-left:auto;display:flex;gap:.4rem;pointer-events:auto}.toolbar button{font:700 .67rem var(--mono);padding:.35rem .6rem}.toolbar button[aria-pressed=true]{background:var(--lime);color:#1d3029}
-.timing{top:3.65rem;left:max(.85rem,env(safe-area-inset-left));min-width:5.35rem;overflow:hidden}.hudcap{padding:.32rem .5rem;background:#33433f;color:#c4d2c8;font-size:.53rem}
-.place{padding:.05rem .45rem .15rem;font:italic 800 1.7rem/1.15 system-ui}.place>span{font-size:.77rem;color:var(--lime);margin-right:.14rem}.place small{font:650 .59rem var(--mono);color:#b6c4be;margin-left:.18rem}
-.split{display:flex;gap:.44rem;align-items:center;padding:.15rem .46rem;font:700 .67rem/1.25 var(--mono);border-top:1px solid #5b6b674c}.split span{color:#c4ccc7}.split i{width:3px;height:.64rem;border-radius:1px}.myrow{background:#4b5c43;color:#e6ffae}
-.lapstrip{display:flex;align-items:baseline;gap:.45rem;right:.85rem;top:3.65rem;padding:.32rem .54rem;font:700 .85rem var(--mono)}.lapstrip small{font-size:.53rem;color:var(--lime)}.lapstrip span{font-size:.68rem;color:#c1cec8;border-left:1px solid #72807c;padding-left:.45rem}
-.mapbox{right:.85rem;top:6rem;width:7.8rem}.mapbox canvas{display:block;width:100%;height:auto}
-#signal{pointer-events:none;position:absolute;top:20%;left:50%;transform:translateX(-50%);text-align:center;color:#e3fc96;font:italic 900 clamp(1.7rem,5vw,3.8rem)/1 system-ui;text-shadow:0 2px 6px #182426;white-space:nowrap}
-.startlights{display:flex;gap:.32rem;padding:.48rem .58rem;background:#1a282eea;border:1px solid #94a49a;border-radius:1rem}.startlights i{width:1.35rem;height:1.35rem;border-radius:50%;background:#494e4b;border:2px solid #172228}.startlights .lit{background:#fd5e53;box-shadow:0 0 .5rem #ee595359}.startlights+span{display:block;font-size:.56rem;background:#1c2a2ee8;padding:.27rem .5rem;margin:.25rem auto 0;border-radius:.2rem;color:#eef3e4}
-#cue{left:50%;transform:translateX(-50%);top:3.65rem;padding:.35rem .65rem;font-size:.65rem}#cue:empty{display:none}#cue.brake{border-color:#ff9e7f;color:#ffb48e}
-.telemetry{right:.85rem;bottom:max(.8rem,env(safe-area-inset-bottom));width:9rem;padding:.35rem .58rem;border-bottom:3px solid var(--lime)}
-.velocity{display:flex;align-items:baseline;gap:.23rem}.velocity>b{font:italic 850 2.1rem/1.12 system-ui;letter-spacing:-.07em;font-variant-numeric:tabular-nums}.velocity small{font:700 .48rem var(--mono);color:#c0cdc6}.velocity span{margin-left:auto;padding:.1rem .37rem;color:#1b2926;background:var(--lime);font:800 .95rem var(--mono);border-radius:.13rem}
-.meters{display:grid;align-items:center;grid-template-columns:auto 1fr;gap:.18rem .35rem;margin:.27rem 0;font-size:.47rem;color:#d9e3da}.meters i{height:.22rem;background:#55625e}.meters b{display:block;height:100%}#damage{background:#ff8268}.telemetry>small{font-size:.53rem;color:#d3decf;display:block}
-.touch{display:none;pointer-events:none}
-@media(pointer:coarse),(any-pointer:coarse){
-  .touch{position:absolute;display:flex;align-items:flex-end;justify-content:space-between;gap:.45rem;left:max(.6rem,env(safe-area-inset-left));right:max(.6rem,env(safe-area-inset-right));bottom:max(.6rem,env(safe-area-inset-bottom))}
-  .touch>div{display:flex;gap:.35rem}.touch button{pointer-events:auto;touch-action:none;min-width:clamp(2.8rem,8vw,4.7rem);height:clamp(2.75rem,8vw,4rem);background:#192a30df;border:1px solid #c0d0c3a3;font:750 .8rem var(--mono)}
-  .touch [data-drive=gas],.touch .pressed{color:var(--lime);border-color:var(--lime)}.touch .pressed{background:#42553cd9}.telemetry{bottom:calc(1.1rem + clamp(2.75rem,8vw,4rem))}
+
+* {
+  box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.28) transparent;
 }
-@media(max-width:700px){.desk{grid-template-columns:1fr}.mast-stat{display:none}.shell{max-width:32rem}.mast{margin:1.25rem 0}.mast h1{font-size:3.6rem}.carstage{height:10.4rem}.topnav{padding:.65rem 0}.topnav>div{gap:.19rem}.topnav button{font-size:.67rem;padding:.36rem}.garage,.booking{padding:.8rem}.keyhint{line-height:1.8}.brandlink{gap:.4rem;font-size:.72rem}footer{align-items:flex-start;gap:.8rem}.setupfields{flex-wrap:wrap}.setupfields>.field{flex:1 1 7rem}}
-@media(max-width:520px){.racehead{left:.4rem;right:.4rem;top:.45rem;gap:.38rem}.venue{font-size:.68rem}.venue span{display:none}.racebrand{font-size:.65rem}.timing{left:.45rem;top:3.2rem;min-width:3.85rem}.hudcap{font-size:.45rem}.lapstrip{right:.45rem;top:3.2rem;gap:.32rem}.mapbox{right:.45rem;top:5.25rem;width:5.7rem}.telemetry{right:.45rem;width:7rem}.velocity>b{font-size:1.65rem}#cue{top:9.55rem;font-size:.57rem}#signal{top:31%}.setup summary b{font-size:.65rem}}
-@media(max-height:460px) and (orientation:landscape){.timing,.lapstrip,#cue{top:2.95rem}.racehead{top:.25rem}.mapbox{top:4.85rem;width:5.7rem}.telemetry{width:7rem}.velocity>b{font-size:1.5rem}.split{padding:.08rem .4rem}}
+
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+*::-webkit-scrollbar-thumb {
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.25);
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: #000;
+  color: var(--text);
+  font-family: var(--font);
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  /* On a phone: no pull-to-refresh or rubber band, no grey flash on a tap, no menu on a long press, no zoom on a double tap. */
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
+}
+
+#game {
+  position: fixed;
+  inset: 0;
+  /* The size of the visible screen, which on a phone is not 100vh while the address bar is showing. */
+  width: 100%;
+  height: 100%;
+  display: block;
+  /* The fingers on the race are the controls: the browser must not scroll or zoom with them. */
+  touch-action: none;
+}
+
+#ui {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+}
+
+#ui.hidden {
+  display: none;
+}
+
+#ui.dim {
+  background: radial-gradient(ellipse at center, rgba(4, 6, 14, 0.58), rgba(4, 6, 14, 0.86));
+}
+
+.fps-meter {
+  position: fixed;
+  left: 8px;
+  bottom: 8px;
+  z-index: 50;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.6);
+  color: #8dffa8;
+  font: 12px/1.3 Consolas, 'Courier New', monospace;
+  pointer-events: none;
+}
+
+.screen {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 24px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+/* Spacers centre the content when there is room and let it scroll from the top when there is not. */
+.screen::before,
+.screen::after {
+  content: '';
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+/* ------------------------------------------------------------------ title */
+.screen.title {
+  background: radial-gradient(ellipse at center, rgba(5, 8, 18, 0.86) 0%, rgba(5, 8, 18, 0.62) 55%, rgba(5, 8, 18, 0.28) 100%);
+}
+
+.logo {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 0.86;
+  font-style: italic;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  transform: skewX(-8deg);
+  margin-bottom: 8px;
+  filter: drop-shadow(0 10px 22px rgba(0, 0, 0, 0.6));
+}
+
+.logo-top {
+  font-size: clamp(54px, min(11vw, 14vh), 130px);
+  color: transparent;
+  -webkit-text-stroke: 3px #fff;
+}
+
+.logo-bottom {
+  font-size: clamp(60px, min(12.5vw, 16vh), 150px);
+  background: linear-gradient(180deg, #ffe45c 0%, #ff9a1a 55%, #ff4b1a 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.tagline {
+  margin: 0 0 clamp(10px, 2.6vh, 26px);
+  color: rgba(242, 245, 255, 0.85);
+  font-size: clamp(14px, 2vw, 19px);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  font-weight: 700;
+  text-align: center;
+}
+
+.hint {
+  margin: 18px 0 0;
+  color: var(--dim);
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  text-align: center;
+}
+
+/* The version and any switched-off feature, small, after the hint of the title screen. */
+.hint .build {
+  margin-left: 14px;
+  font-size: 11px;
+  opacity: 0.6;
+}
+
+/* Laptop-height windows: a little less padding so the whole title menu fits without scrolling. */
+@media (max-height: 820px) {
+  .screen.title .btn {
+    margin: 5px 0;
+    padding-top: 10px;
+    padding-bottom: 10px;
+  }
+
+  .screen.title .btn.big {
+    padding-top: 12px;
+    padding-bottom: 12px;
+  }
+}
+
+@media (max-height: 800px) {
+  .screen.title {
+    padding-top: 12px;
+    padding-bottom: 12px;
+  }
+
+  .screen.title .logo-top {
+    font-size: clamp(46px, min(10vw, 11.5vh), 110px);
+  }
+
+  .screen.title .logo-bottom {
+    font-size: clamp(50px, min(11.5vw, 13.5vh), 126px);
+  }
+
+  .screen.title .btn {
+    margin: 3px 0;
+    padding-top: 7px;
+    padding-bottom: 7px;
+    font-size: 15px;
+  }
+
+  .screen.title .btn.big {
+    padding-top: 9px;
+    padding-bottom: 9px;
+    font-size: 18px;
+  }
+
+  .screen.title .hint {
+    margin-top: 10px;
+  }
+}
+
+/* Very short windows (small laptops with the browser toolbars showing): a smaller logo keeps the whole menu in view. */
+@media (max-height: 720px) {
+  .screen.title .logo-top {
+    font-size: clamp(40px, min(9vw, 10vh), 92px);
+  }
+
+  .screen.title .logo-bottom {
+    font-size: clamp(44px, min(10.5vw, 12vh), 108px);
+  }
+
+  .screen.title .tagline {
+    margin-bottom: 8px;
+    font-size: 14px;
+  }
+
+  .screen.title .btn {
+    margin: 2px 0;
+    padding-top: 5px;
+    padding-bottom: 5px;
+  }
+
+  .screen.title .btn.big {
+    padding-top: 7px;
+    padding-bottom: 7px;
+  }
+}
+
+/* Tiny windows: the keys hint goes, the menu is what matters. */
+@media (max-height: 640px) {
+  .screen.title .logo-top {
+    font-size: clamp(34px, min(8vw, 8.5vh), 80px);
+  }
+
+  .screen.title .logo-bottom {
+    font-size: clamp(38px, min(9vw, 10vh), 92px);
+  }
+
+  .screen.title .hint {
+    display: none;
+  }
+}
+
+/* ---------------------------------------------------------------- generic */
+.panel {
+  width: 100%;
+  max-width: 560px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 26px 30px;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55);
+}
+
+.panel.wide {
+  max-width: 1040px;
+}
+
+.panel.full {
+  max-width: 1240px;
+  max-height: calc(100vh - 48px);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+h2 {
+  margin: 0 0 18px;
+  font-size: 30px;
+  font-style: italic;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+h3 {
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-style: italic;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+/* A heading with a small button in its corner. */
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+
+.panel-head h2 {
+  margin: 0;
+}
+
+h3.section {
+  margin: 18px 0 8px;
+  color: var(--accent2);
+  font-size: 14px;
+}
+
+.menu {
+  width: min(480px, 92vw);
+}
+
+.panel .menu {
+  width: 100%;
+}
+
+.btn {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 14px;
+  width: 100%;
+  margin: 8px 0;
+  padding: 13px 22px;
+  border: 2px solid var(--line);
+  border-radius: 10px;
+  background: rgba(14, 18, 32, 0.82);
+  color: var(--text);
+  font: italic 800 17px var(--font);
+  letter-spacing: 0.09em;
+  text-align: left;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: transform 0.1s ease, background 0.1s ease;
+}
+
+.btn.big {
+  padding: 16px 24px;
+  font-size: 20px;
+}
+
+/* A small button on its own, not a row of a list. */
+.btn.pill {
+  flex: none;
+  width: auto;
+  margin: 0;
+  padding: 8px 16px;
+  font-size: 14px;
+}
+
+.btn.primary {
+  border-color: rgba(255, 210, 63, 0.55);
+}
+
+/* A button whose small caption sits on a line of its own, under the label. */
+.btn.stack {
+  flex-wrap: wrap;
+  row-gap: 3px;
+}
+
+.btn.stack .btn-sub {
+  flex-basis: 100%;
+}
+
+.btn-sub {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  opacity: 0.8;
+  text-transform: none;
+}
+
+.menu-item.selected.btn,
+.btn:hover {
+  background: linear-gradient(90deg, #ff7a1a, #ffb21a);
+  border-color: #ffd23f;
+  color: #1a1204;
+  transform: translateX(6px);
+}
+
+.menu-item.selected:not(.btn) {
+  background: rgba(255, 122, 26, 0.14);
+  box-shadow: inset 4px 0 0 var(--accent);
+}
+
+kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 34px;
+  height: 32px;
+  padding: 0 9px;
+  border-radius: 7px;
+  background: linear-gradient(#3a4056, #232738);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-bottom-width: 3px;
+  font: 800 15px var(--font);
+  color: #fff;
+}
+
+.actions {
+  display: flex;
+  gap: 12px;
+  margin-top: 18px;
+}
+
+.actions .btn {
+  margin: 0;
+  white-space: nowrap;
+}
+
+.actions .btn.primary {
+  flex: 2;
+}
+
+.actions .btn:not(.primary) {
+  flex: 1;
+}
+
+/* ------------------------------------------------------------------ setup */
+.setup-grid {
+  display: grid;
+  grid-template-columns: 360px 1fr;
+  gap: 30px;
+}
+
+.car-card {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 16px;
+}
+
+.car-preview {
+  display: block;
+  width: 100%;
+  max-width: 340px;
+  margin: 0 auto 4px;
+  background: radial-gradient(ellipse at 50% 70%, rgba(255, 255, 255, 0.12), transparent 65%);
+  filter: drop-shadow(0 12px 14px rgba(0, 0, 0, 0.5));
+}
+
+.car-preview.small {
+  max-width: 210px;
+}
+
+.car-name {
+  margin: 6px 0 4px;
+  text-align: center;
+  color: var(--accent2);
+  font-size: 20px;
+}
+
+.blurb {
+  margin: 0 0 12px;
+  min-height: 38px;
+  text-align: center;
+  color: var(--dim);
+  font-size: 14px;
+}
+
+.stat {
+  display: grid;
+  grid-template-columns: 112px 1fr auto;
+  align-items: center;
+  gap: 10px;
+  margin: 7px 0;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--dim);
+}
+
+.stat b {
+  min-width: 70px;
+  text-align: right;
+  color: var(--text);
+  font-size: 12px;
+}
+
+.setup-tip {
+  margin: 8px 0 0;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: rgba(255, 178, 64, 0.12);
+  border: 1px solid rgba(255, 178, 64, 0.35);
+  color: #ffd9a1;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.bar {
+  height: 9px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.bar i {
+  display: block;
+  height: 100%;
+  border-radius: 5px;
+  background: linear-gradient(90deg, #ff7a1a, #ffd23f);
+}
+
+.rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  justify-content: center;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 58px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--line);
+}
+
+.row-label {
+  width: 112px;
+  flex: none;
+  color: var(--dim);
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+}
+
+.selector .sel-value {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  font-size: 18px;
+  font-weight: 800;
+  font-style: italic;
+}
+
+.selector small {
+  font-size: 12px;
+  font-weight: 600;
+  font-style: normal;
+  color: var(--dim);
+}
+
+/* Short windows: slimmer rows, so that more of the setup (it has up to a dozen rows) shows without scrolling. */
+@media (max-height: 820px) {
+  .setup .panel-head {
+    margin-bottom: 10px;
+  }
+
+  .setup .rows {
+    gap: 5px;
+  }
+
+  .setup .row {
+    min-height: 46px;
+    padding-top: 3px;
+    padding-bottom: 3px;
+  }
+
+  .setup .arrow {
+    width: 34px;
+    height: 34px;
+  }
+}
+
+@media (max-height: 700px) {
+  .setup .selector small {
+    display: none;
+  }
+}
+
+.arrow {
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.arrow:hover {
+  background: var(--accent);
+  color: #1a1204;
+}
+
+.swatch {
+  display: block;
+  width: 70px;
+  height: 22px;
+  border-radius: 6px;
+  border: 2px solid rgba(255, 255, 255, 0.7);
+}
+
+.sel-inline {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sel-inline .swatch {
+  width: 30px;
+  height: 18px;
+}
+
+/* ----------------------------------------------------------------- garage */
+.garage-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.garage-head h2 {
+  margin: 0;
+}
+
+.head-right {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  font-weight: 800;
+}
+
+.head-right .label {
+  color: var(--dim);
+  font-size: 13px;
+  letter-spacing: 0.12em;
+}
+
+.head-right .btn.pill {
+  align-self: center;
+}
+
+.race-card {
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.track-preview {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 170px;
+  object-fit: cover;
+  border-radius: 8px;
+}
+
+.race-name {
+  margin-top: 8px;
+  font-size: 18px;
+  font-style: italic;
+  font-weight: 900;
+}
+
+.race-info {
+  color: var(--dim);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+/* ---------------------------------------------------------------- results */
+.results-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr) 310px;
+  gap: 20px;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+/* A single race has no championship table: the race and what the players made of it. */
+.results-body.single {
+  grid-template-columns: minmax(0, 1fr) 310px;
+}
+
+.table-wrap {
+  overflow: auto;
+  min-width: 0;
+}
+
+.tbl {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.tbl th {
+  padding: 6px 8px;
+  color: var(--dim);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-align: left;
+}
+
+.tbl td {
+  padding: 6px 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  white-space: nowrap;
+}
+
+.tbl .num {
+  text-align: right;
+}
+
+.tbl .pos {
+  width: 34px;
+  font-weight: 900;
+  font-style: italic;
+  color: var(--accent2);
+}
+
+.tbl .dim {
+  color: var(--dim);
+}
+
+.tbl .pts {
+  font-weight: 900;
+}
+
+.tbl tr.me td {
+  background: rgba(255, 210, 63, 0.16);
+  font-weight: 800;
+}
+
+.chip-color {
+  display: inline-block;
+  width: 10px;
+  height: 14px;
+  margin-right: 8px;
+  border-radius: 2px;
+  vertical-align: -2px;
+  border: 1px solid rgba(0, 0, 0, 0.5);
+}
+
+.tag {
+  margin-left: 8px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: #8a37ff;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.tag.player {
+  background: var(--accent);
+  color: #1a1204;
+}
+
+.payout {
+  padding: 18px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--line);
+  align-self: start;
+}
+
+/* The card is narrow: its buttons go one above the other, side by side they would not fit and get cut off. */
+.payout .actions {
+  flex-direction: column;
+  gap: 10px;
+}
+
+.payout .actions .btn {
+  flex: none;
+  width: 100%;
+  white-space: normal;
+}
+
+.payout .actions .btn.big {
+  padding: 13px 18px;
+  font-size: 17px;
+}
+
+/* Narrow windows have no room for the name of the car, the kills and the points of the last race. */
+@media (max-width: 1400px) {
+  .tbl .car {
+    display: none;
+  }
+}
+
+@media (max-width: 1300px) {
+  .tbl .gain {
+    display: none;
+  }
+}
+
+/* Short windows: slimmer rows so that the whole field fits without scrolling. */
+@media (max-height: 820px) {
+  .tbl {
+    font-size: 13px;
+  }
+
+  .tbl td {
+    padding-top: 3px;
+    padding-bottom: 3px;
+  }
+
+  h3.section {
+    margin: 8px 0 4px;
+  }
+}
+
+.big-pos {
+  font-size: 72px;
+  font-style: italic;
+  font-weight: 900;
+  line-height: 1;
+  color: var(--accent2);
+}
+
+.big-label {
+  margin-bottom: 12px;
+  color: var(--dim);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+}
+
+.pay-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 14px;
+}
+
+.pay-line.total {
+  font-size: 18px;
+  color: var(--accent2);
+}
+
+.note {
+  margin: 10px 0 0;
+  color: var(--dim);
+  font-size: 13px;
+}
+
+.trophy {
+  text-align: center;
+  font-size: 70px;
+  line-height: 1;
+}
+
+.trophy.gold {
+  filter: drop-shadow(0 0 22px rgba(255, 210, 63, 0.85));
+}
+
+.champion {
+  text-align: center;
+  margin-bottom: 6px;
+  color: var(--accent2);
+}
+
+/* Short windows: a smaller trophy and headline leave room for the whole field and every player's season. */
+@media (max-height: 820px) {
+  .trophy {
+    font-size: 44px;
+  }
+
+  .champion {
+    margin-bottom: 0;
+    font-size: 26px;
+  }
+
+  .screen.finale .tagline {
+    margin-bottom: 8px;
+    font-size: 14px;
+  }
+
+  .screen.finale .panel.full {
+    padding-top: 14px;
+    padding-bottom: 14px;
+  }
+}
+
+.finale-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 310px;
+  gap: 22px;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+/* The buttons that leave a screen whose columns are full: always in view, under the scrolling part. */
+.footer-actions {
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+
+.actions.footer-actions .btn.primary,
+.actions.footer-actions .btn:not(.primary) {
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 260px;
+}
+
+/* ------------------------------------------------------------- help/pause */
+.help-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 34px;
+}
+
+.help-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 8px 0;
+}
+
+.help-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  width: 112px;
+  flex: none;
+}
+
+.help-text {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.help-note {
+  margin: 12px 0 0;
+  color: var(--dim);
+  font-size: 13px;
+}
+
+.rules {
+  margin: 0;
+  padding-left: 20px;
+  color: var(--dim);
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.rules li {
+  margin-bottom: 7px;
+}
+
+.pause .panel {
+  max-width: 420px;
+}
+
+/* CAREER and CREDITS share the last row of the title menu. The row is one item of the menu; the button that is meant is lit. */
+.menu-row {
+  display: flex;
+  gap: 10px;
+}
+
+.menu-row .btn {
+  flex: 1 1 0;
+  justify-content: center;
+  width: auto;
+  min-width: 0;
+}
+
+.menu-row.menu-item.selected {
+  background: none;
+  box-shadow: none;
+}
+
+.menu-row.selected .btn.on {
+  background: linear-gradient(90deg, #ff7a1a, #ffb21a);
+  border-color: #ffd23f;
+  color: #1a1204;
+  transform: translateX(6px);
+}
+
+/* A trophy a race has just earned, under its result. */
+.note.earned {
+  color: var(--accent2);
+  font-weight: 900;
+  letter-spacing: 0.05em;
+}
+
+.note.earned small {
+  display: block;
+  color: var(--dim);
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+/* ---------------------------------------------------------------- settings */
+.settings .panel {
+  max-width: 480px;
+}
+
+.pad-note {
+  margin: 0 0 8px;
+  padding: 7px 12px;
+  border-radius: 8px;
+  background: rgba(55, 212, 255, 0.1);
+  border: 1px solid rgba(55, 212, 255, 0.3);
+  color: #bfeeff;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+@keyframes keycap-pulse {
+  to {
+    filter: brightness(1.3);
+  }
+}
+
+/* ---------------------------------------------------------------- credits */
+.screen.credits {
+  padding: 0 24px 16px;
+  background: radial-gradient(ellipse at center, rgba(5, 8, 18, 0.93) 0%, rgba(5, 8, 18, 0.84) 100%);
+}
+
+/* The roll fills the window, so the spacers that centre other screens would only get in the way. */
+.screen.credits::before,
+.screen.credits::after {
+  display: none;
+}
+
+.credits-view {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  width: min(820px, 100%);
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 10%, #000 90%, transparent 100%);
+  mask-image: linear-gradient(180deg, transparent 0, #000 10%, #000 90%, transparent 100%);
+}
+
+/* A drag moves the roll, so the page must not scroll instead. */
+.credits-view:not(.plain) {
+  touch-action: none;
+  cursor: grab;
+}
+
+.credits-view:not(.plain):active {
+  cursor: grabbing;
+}
+
+.credits-roll {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 24px 12px 40px;
+  text-align: center;
+  will-change: transform;
+}
+
+.credits-view.plain {
+  overflow-y: auto;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
+.credits-view.plain .credits-roll {
+  position: static;
+  will-change: auto;
+}
+
+.credits-roll .logo-top {
+  font-size: clamp(48px, min(9vh, 15vw), 96px);
+}
+
+.credits-roll .logo-bottom {
+  font-size: clamp(54px, min(10.5vh, 17vw), 112px);
+}
+
+.credits-cars {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 10px;
+  margin: 6px 0 clamp(34px, 7vh, 70px);
+}
+
+.credits-cars img {
+  width: clamp(70px, 11vh, 110px);
+  height: auto;
+  filter: drop-shadow(0 8px 10px rgba(0, 0, 0, 0.55));
+}
+
+.credits-block {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  margin-bottom: clamp(40px, 9vh, 90px);
+}
+
+.credits-kicker {
+  margin-bottom: 14px;
+  color: var(--cyan);
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.4em;
+  text-indent: 0.4em;
+}
+
+.credits-name {
+  font-size: clamp(38px, 8vh, 78px);
+  font-style: italic;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  background: linear-gradient(180deg, #ffe45c 0%, #ff9a1a 60%, #ff4b1a 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.6));
+}
+
+.credits-roles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 22px;
+  width: 100%;
+  margin-top: 26px;
+}
+
+.credits-role {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 14px 16px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--line);
+}
+
+.credits-role b {
+  color: var(--accent2);
+  font-size: 20px;
+  font-style: italic;
+  letter-spacing: 0.14em;
+}
+
+.credits-role span {
+  color: var(--dim);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.credits-lead {
+  margin: 4px 0 18px;
+  color: var(--dim);
+  font-size: 15px;
+  font-style: italic;
+}
+
+.credits-game {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  margin-bottom: 20px;
+}
+
+.credits-game b {
+  font-size: clamp(26px, 4.6vh, 40px);
+  font-style: italic;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  color: #fff;
+}
+
+.credits-game span {
+  color: var(--dim);
+  font-size: 14px;
+}
+
+.credits-tech {
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+}
+
+.credits-flag {
+  font-size: 64px;
+  line-height: 1;
+}
+
+.credits-fine {
+  max-width: 560px;
+  margin: 0 0 10px;
+  color: rgba(242, 245, 255, 0.42);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.credits-foot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: 6px;
+}
+
+.credits-foot .btn {
+  width: 260px;
+  margin: 0;
+}
+
+.credits-foot .hint {
+  margin-top: 8px;
+}
+
+/* BACK and SOURCE CODE are one row of the menu, side by side. */
+.credits-foot .menu-row {
+  width: min(460px, 92vw);
+}
+
+.credits-foot .menu-row .btn {
+  width: auto;
+}
+
+a.btn {
+  text-decoration: none;
+}
+
+@media (max-width: 480px) {
+  .credits-foot .menu-row .btn {
+    padding: 12px 10px;
+    font-size: 14px;
+  }
+}
+
+@media (max-width: 720px) {
+  .credits-roles {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ---------------------------------------------------------------- narrow */
+@media (max-width: 1000px) {
+  .setup-grid,
+  .help-grid,
+  .finale-body {
+    grid-template-columns: 1fr;
+  }
+
+  .results-body,
+  .results-body.single {
+    grid-template-columns: 1fr;
+  }
+
+  .panel.full {
+    overflow: auto;
+  }
+}
+
+/* Played with fingers (the page has the class `touch`): what only makes sense with a keyboard is out of the way. */
+html.touch .kbd {
+  display: none;
+}
+
+html.touch .hint .kbd + .build {
+  margin-left: 0;
+}
+
+/* A finger is bigger than a pointer. */
+html.touch .arrow {
+  width: 46px;
+  height: 46px;
+}
+
+html.touch .btn {
+  min-height: 44px;
+}
+
+html.touch .btn.pill {
+  min-height: 40px;
+}
+
+/* A phone held upright. */
+@media (max-width: 600px) {
+  .screen {
+    padding: 10px;
+  }
+
+  .panel {
+    padding: 16px 14px;
+    border-radius: 14px;
+  }
+
+  h2 {
+    margin-bottom: 12px;
+    font-size: 24px;
+  }
+
+  .panel-head {
+    margin-bottom: 12px;
+  }
+
+  /* The rows of the setup were wider than the screen: the label takes less, and the value is let to wrap. */
+
+  .row {
+    gap: 8px;
+    padding: 6px 10px;
+  }
+
+  .row-label {
+    width: 84px;
+    font-size: 12px;
+    letter-spacing: 0.06em;
+  }
+
+  .selector .sel-value {
+    min-width: 0;
+    font-size: 16px;
+  }
+
+  .selector small {
+    overflow-wrap: anywhere;
+  }
+
+  .setup-grid {
+    gap: 14px;
+  }
+
+  /* START and BACK one above the other: side by side the long names of the starts do not fit. */
+
+  .setup .actions {
+    flex-wrap: wrap;
+  }
+
+  .setup .actions .btn.primary,
+  .setup .actions .btn:not(.primary) {
+    flex: 1 1 100%;
+  }
+
+  .car-card {
+    padding: 12px;
+  }
+
+  .car-preview {
+    max-width: 220px;
+  }
+
+  .blurb {
+    min-height: 0;
+  }
+
+  /* The result and the way on come first on the results; the tables are under them. */
+
+  .results-body > .payout {
+    order: -1;
+  }
+
+  .garage-head {
+    flex-wrap: wrap;
+    gap: 4px 12px;
+  }
+
+  .help-keys {
+    width: 96px;
+  }
+
+  .help-text {
+    font-size: 14px;
+  }
+}
+
+/* A phone on its side: the screen is wide and short, so things go side by side. */
+@media (max-height: 520px) and (orientation: landscape) {
+  .screen {
+    padding: 8px 14px;
+  }
+
+  .panel {
+    padding: 12px 16px;
+    border-radius: 14px;
+  }
+
+  h2 {
+    margin-bottom: 8px;
+    font-size: 22px;
+  }
+
+  .panel-head {
+    margin-bottom: 8px;
+  }
+
+  /* The title: the logo on one side and the menu on the other, so that the whole menu shows. */
+
+  .screen.title {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+    grid-template-rows: auto auto 1fr;
+    align-content: center;
+    column-gap: 28px;
+    padding: 8px 28px;
+  }
+
+  .screen.title::before,
+  .screen.title::after {
+    display: none;
+  }
+
+  .screen.title .logo {
+    grid-column: 1;
+    grid-row: 1;
+    align-self: end;
+    margin: 0;
+  }
+
+  .screen.title .logo-top {
+    font-size: clamp(40px, min(9vw, 16vh), 80px);
+  }
+
+  .screen.title .logo-bottom {
+    font-size: clamp(46px, min(10vw, 18vh), 92px);
+  }
+
+  .screen.title .tagline {
+    grid-column: 1;
+    grid-row: 2;
+    margin: 10px 0 0;
+    font-size: 13px;
+    text-align: center;
+  }
+
+  .screen.title .menu {
+    grid-column: 2;
+    grid-row: 1 / span 3;
+    align-self: center;
+    width: 100%;
+  }
+
+  .screen.title .hint {
+    grid-column: 1;
+    grid-row: 3;
+    align-self: start;
+    margin-top: 8px;
+    display: block;
+  }
+
+  .screen.title .btn {
+    margin: 3px 0;
+    padding: 6px 18px;
+    font-size: 15px;
+  }
+
+  .screen.title .btn.big {
+    padding: 7px 18px;
+    font-size: 16px;
+  }
+
+  .screen.title .btn-sub {
+    display: none;
+  }
+
+  /* The pause menu in two columns. */
+
+  .pause .panel {
+    max-width: 560px;
+  }
+
+  .pause .menu {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px 10px;
+  }
+
+  .pause .menu .btn {
+    margin: 0;
+    padding: 8px 14px;
+    font-size: 14px;
+  }
+
+  .pause .menu .btn:first-child {
+    grid-column: 1 / -1;
+  }
+
+  /* The setup and the garage: the car on the left, which is as small as it can be, and the rows beside it. */
+
+  .setup-grid {
+    grid-template-columns: 200px minmax(0, 1fr);
+    gap: 14px;
+  }
+
+  .car-card {
+    padding: 10px;
+  }
+
+  .car-preview {
+    max-width: 150px;
+  }
+
+  .car-preview.small {
+    max-width: 120px;
+  }
+
+  .car-name {
+    margin: 2px 0 4px;
+    font-size: 16px;
+  }
+
+  .blurb,
+  .track-preview {
+    display: none;
+  }
+
+  .stat {
+    grid-template-columns: 82px 1fr auto;
+    gap: 6px;
+    margin: 3px 0;
+    font-size: 10px;
+  }
+
+  .stat b {
+    min-width: 56px;
+    font-size: 10px;
+  }
+
+  .garage-head {
+    margin-bottom: 4px;
+  }
+
+  /* The results: the tables on the left, and the card with the result and the way on beside them, made small enough to be seen whole. */
+
+  .results-body,
+  .results-body.single {
+    grid-template-columns: minmax(0, 1fr) 250px;
+    gap: 12px;
+  }
+
+  .results-body > .table-wrap {
+    grid-column: 1;
+  }
+
+  .results-body > .payout {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+
+  .payout {
+    padding: 10px 14px;
+  }
+
+  .big-pos {
+    font-size: 44px;
+  }
+
+  .big-label {
+    margin-bottom: 4px;
+  }
+
+  .pay-line {
+    padding: 3px 0;
+    font-size: 13px;
+  }
+
+  .pay-line.total {
+    font-size: 15px;
+  }
+
+  .note {
+    margin-top: 4px;
+    font-size: 12px;
+  }
+
+  .payout .actions {
+    margin-top: 8px;
+  }
+
+  .payout .actions .btn.big {
+    padding: 9px 14px;
+    font-size: 15px;
+  }
+}
+
+/* The pause menu has a row more for fingers (the sensitivity), so on the smallest screens its buttons are packed a little tighter to keep it all in view. */
+@media (max-width: 600px) and (orientation: portrait) {
+  html.touch .pause .menu .btn {
+    padding-top: 9px;
+    padding-bottom: 9px;
+  }
+}
+
+@media (max-width: 600px) and (max-height: 700px) and (orientation: portrait) {
+  html.touch .pause .menu .btn {
+    margin: 4px 0;
+  }
+}
+
+@media (max-height: 365px) and (orientation: landscape) {
+  html.touch .pause .panel {
+    padding: 8px 14px;
+  }
+
+  html.touch .pause h2 {
+    margin-bottom: 6px;
+    font-size: 20px;
+  }
+
+  html.touch .pause .menu {
+    gap: 5px 10px;
+  }
+
+  html.touch .pause .menu .btn {
+    min-height: 38px;
+    padding-top: 4px;
+    padding-bottom: 4px;
+  }
+}

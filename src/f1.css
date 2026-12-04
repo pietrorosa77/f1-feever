@@ -1,0 +1,175 @@
+/* What F1 Feever adds to the stylesheet it shares with Turbo Mayhem (style.css): the screens it has and that game does not. */
+
+/* The driver of a team: the helmet and the name. */
+.driver-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.22);
+  border: 1px solid var(--line);
+}
+
+.driver-card img {
+  width: 52px;
+  height: 52px;
+  flex: none;
+  filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.5));
+}
+
+.driver-card b {
+  display: block;
+  font-size: 16px;
+  font-style: italic;
+  font-weight: 900;
+}
+
+.driver-card small {
+  color: var(--dim);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.car-card .race-card {
+  margin: 0 0 12px;
+}
+
+/* The links under a circuit: its official page and its page in the circuit guide. */
+.race-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-top: 6px;
+}
+
+.mini-link {
+  color: var(--accent2);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-decoration: none;
+}
+
+.mini-link:hover {
+  text-decoration: underline;
+}
+
+/* Short windows: the circuit and the driver are what matter, the bars can go. */
+@media (max-height: 860px) {
+  .setup .car-card .stats,
+  .setup .car-card .blurb {
+    display: none;
+  }
+
+  .setup .car-card .car-preview {
+    max-width: 230px;
+  }
+}
+
+/* The forecast of a Grand Prix: what the road and the light will be like. */
+.forecast {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.pill-tag {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid var(--line);
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+}
+
+.pill-tag.rain {
+  background: rgba(80, 150, 230, 0.25);
+  border-color: rgba(140, 200, 255, 0.6);
+  color: #bfe0ff;
+}
+
+.pill-tag.night {
+  background: rgba(90, 100, 200, 0.25);
+  border-color: rgba(160, 170, 255, 0.55);
+  color: #cdd3ff;
+}
+
+.panel-head .label {
+  color: var(--dim);
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+}
+
+.tag.fast {
+  background: #8a37ff;
+}
+
+/* A word on the game pad, under the settings. */
+.pad-note {
+  margin: 14px 0 0;
+  text-align: center;
+}
+
+/* The table and the row that switches it between the drivers and the constructors. */
+.table-wrap .selector {
+  margin-bottom: 8px;
+  min-height: 52px;
+  gap: 8px;
+  padding: 4px 10px;
+}
+
+.table-wrap .selector .row-label {
+  width: auto;
+  font-size: 12px;
+}
+
+.table-wrap .selector .sel-value {
+  font-size: 16px;
+}
+
+.table-wrap .selector .arrow {
+  width: 34px;
+  height: 34px;
+}
+
+.table-scroll {
+  min-height: 0;
+}
+
+.standings .table-wrap {
+  max-height: calc(100vh - 260px);
+}
+
+.standings .panel.wide {
+  max-width: 700px;
+}
+
+/* The end of the season: the champion on top, and the two tables below. */
+.screen.finale .finale-body {
+  grid-template-columns: 1fr;
+  gap: 14px;
+}
+
+.finale-tables {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 20px;
+  min-height: 0;
+}
+
+@media (max-width: 1300px) {
+  .tbl .stops {
+    display: none;
+  }
+}
+
+@media (max-width: 1000px) {
+  .finale-tables {
+    grid-template-columns: 1fr;
+  }
+}

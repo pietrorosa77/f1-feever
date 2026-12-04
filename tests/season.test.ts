@@ -1,0 +1,92 @@
+import { describe, expect, it } from 'vitest';
+import { CALENDAR, CIRCUITS } from '../src/game/calendar';
+import { ROUNDS, decodeSeason, driverStandings, newSeason, nextRound, recordRound, seasonOver, teamStandings } from '../src/game/championship';
+import { POINTS_TABLE } from '../src/game/data';
+import { GRID, TEAMS, entryFor } from '../src/game/roster';
+import { DEFAULT_RACE, cleanRace, conditionsFor, gridOrder } from '../src/game/session';
+
+const codes = GRID.map((e) => e.driver.code);
+const roundOf = (first: string) => ({ order: [first, ...codes.filter((c) => c !== first)], fastest: first, weather: 'dry' as const, night: false });
+
+describe('the grid', () => {
+  it('is the 2026 field: 11 teams, 22 drivers with their numbers, and a box for each team', () => {
+    expect(TEAMS).toHaveLength(11);
+    expect(GRID).toHaveLength(22);
+    expect(new Set(GRID.map((e) => e.driver.number)).size).toBe(22);
+    expect(entryFor('HAM').team.name).toBe('Ferrari');
+    expect(entryFor('PER').team.name).toBe('Cadillac');
+    expect(GRID.map((e) => e.slot)).toEqual(Array.from({ length: 22 }, (_, i) => i));
+  });
+
+  it('is lined up by a qualifying session, quickest first, that always has the whole field and always the same for the same race', () => {
+    const a = gridOrder(11, false);
+    expect([...a].sort((x, y) => x - y)).toEqual(Array.from({ length: 22 }, (_, i) => i));
+    expect(gridOrder(11, false)).toEqual(a);
+    expect(gridOrder(12, false)).not.toEqual(a);
+  });
+});
+
+describe('the conditions of a race', () => {
+  it('runs the floodlit Grands Prix at night, and the same race in the same weather every time', () => {
+    const night = (code: string) => conditionsFor(CIRCUITS.find((e) => e.code === code)!, { time: 'auto', weather: 'dry' }, 1).night;
+    expect(['SIN', 'LAS', 'LUS', 'YAS', 'SAK', 'JED'].every(night)).toBe(true);
+    expect(['MNZ', 'MCO', 'SPA', 'MEL'].some(night)).toBe(false);
+    const spa = CIRCUITS.find((e) => e.code === 'SPA')!;
+    expect(conditionsFor(spa, { time: 'auto', weather: 'auto' }, 5)).toEqual(conditionsFor(spa, { time: 'auto', weather: 'auto' }, 5));
+    expect(conditionsFor(spa, { time: 'night', weather: 'rain' }, 5)).toEqual({ night: true, weather: 'rain' });
+    let wet = 0;
+    for (let seed = 0; seed < 400; seed++) if (conditionsFor(spa, { time: 'auto', weather: 'auto' }, seed).weather === 'rain') wet++;
+    expect(wet / 400).toBeGreaterThan(0.28);
+    expect(wet / 400).toBeLessThan(0.48);
+  });
+
+  it('turns anything that is not a choice into the usual one', () => {
+    expect(cleanRace({ driver: 'XXX', laps: 99, difficulty: 'nope', width: 3, time: 1, weather: 'snow', setup: { tyre: 'ice', wing: 7, spring: -1 } })).toEqual(DEFAULT_RACE);
+    expect(cleanRace(null)).toEqual(DEFAULT_RACE);
+    expect(cleanRace({ ...DEFAULT_RACE, driver: 'NOR', laps: 5, weather: 'rain' })).toMatchObject({ driver: 'NOR', laps: 5, weather: 'rain' });
+  });
+});
+
+describe('a championship', () => {
+  it('has 23 rounds in the order of the real calendar', () => {
+    expect(ROUNDS).toBe(23);
+    expect(CALENDAR[0]!.venue).toBe('Albert Park');
+    expect(CALENDAR[22]!.venue).toBe('Yas Marina');
+  });
+
+  it('scores 25, 18, 15... for the first ten, ranks by wins when points are level, and gives the teams the sum of their drivers', () => {
+    let season = newSeason(DEFAULT_RACE, 3);
+    season = recordRound(season, roundOf('LEC'));
+    season = recordRound(season, roundOf('HAM'));
+    const table = driverStandings(season);
+    // Level on points, wins and podiums, the drivers are ranked by their codes.
+    expect(table[0]).toMatchObject({ code: 'HAM', points: 25 + POINTS_TABLE[1]!, wins: 1 });
+    expect(table[1]).toMatchObject({ code: 'LEC', points: 25 + POINTS_TABLE[1]!, wins: 1 });
+    expect(table.reduce((sum, d) => sum + d.points, 0)).toBe(2 * POINTS_TABLE.reduce((a, b) => a + b, 0));
+    const teams = teamStandings(season);
+    expect(teams[0]!.team.name).toBe('Ferrari');
+    expect(teams[0]!.points).toBe(2 * 25 + 2 * 18);
+    expect(nextRound(season)).toBe(2);
+  });
+
+  it('refuses a result that is not a whole grid, and a round after the last', () => {
+    const season = newSeason(DEFAULT_RACE, 3);
+    expect(() => recordRound(season, { ...roundOf('LEC'), order: codes.slice(1) })).toThrow();
+    expect(() => recordRound(season, { ...roundOf('LEC'), order: codes.map(() => 'LEC') })).toThrow();
+    let full = season;
+    for (let i = 0; i < ROUNDS; i++) full = recordRound(full, roundOf(codes[i % 22]!));
+    expect(seasonOver(full)).toBe(true);
+    expect(() => recordRound(full, roundOf('LEC'))).toThrow();
+  });
+
+  it('comes back from storage as it went in, and rejects what it did not write', () => {
+    let season = newSeason({ ...DEFAULT_RACE, driver: 'NOR', laps: 5 }, 9);
+    season = recordRound(season, { ...roundOf('NOR'), weather: 'rain', night: true });
+    const loaded = decodeSeason(JSON.parse(JSON.stringify(season)));
+    expect(loaded).toEqual(season);
+    expect(decodeSeason({ ...season, version: 1 })).toBeNull();
+    expect(decodeSeason({ ...season, rounds: [{ order: ['LEC'], fastest: 'LEC' }] })).toBeNull();
+    expect(decodeSeason('save')).toBeNull();
+    expect(decodeSeason(null)).toBeNull();
+  });
+});

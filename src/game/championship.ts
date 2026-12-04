@@ -1,0 +1,93 @@
+import { CALENDAR } from './calendar';
+import type { Weather } from './data';
+import { POINTS_TABLE } from './data';
+import { cleanRace, type RaceSettings } from './session';
+import { GRID, TEAMS, teamOf, type Team } from './roster';
+
+export const SEASON_VERSION = 2;
+
+/** One Grand Prix of the season, as it finished: the drivers in the order they took the flag, and the lap that was fastest. */
+export interface RoundRecord {
+  order: string[];
+  fastest: string;
+  weather: Weather;
+  night: boolean;
+}
+
+/** A championship: 23 Grands Prix in the order of the real calendar, for one driver and one car setup. */
+export interface Season {
+  version: typeof SEASON_VERSION;
+  seed: number;
+  settings: RaceSettings;
+  rounds: RoundRecord[];
+}
+
+export const ROUNDS = CALENDAR.length;
+
+export function newSeason(settings: RaceSettings, seed: number): Season {
+  return { version: SEASON_VERSION, seed, settings: { ...settings, setup: { ...settings.setup } }, rounds: [] };
+}
+
+/** The Grand Prix to run next (0 for the first). */
+export const nextRound = (season: Season): number => season.rounds.length;
+export const seasonOver = (season: Season): boolean => season.rounds.length >= ROUNDS;
+
+const codes = new Set(GRID.map((e) => e.driver.code));
+const isOrder = (order: unknown): order is string[] =>
+  Array.isArray(order) && order.length === codes.size && new Set(order).size === codes.size && order.every((c) => typeof c === 'string' && codes.has(c));
+
+/** Adds a Grand Prix to the season. It refuses a result that is not a full grid, or a season that is over. */
+export function recordRound(season: Season, record: RoundRecord): Season {
+  if (seasonOver(season) || !isOrder(record.order) || !codes.has(record.fastest)) throw new Error('That result does not belong to the next Grand Prix.');
+  return { ...season, rounds: [...season.rounds, { order: record.order.slice(), fastest: record.fastest, weather: record.weather, night: record.night }] };
+}
+
+/** A season read from storage, or null for anything that is not one the game could have saved. */
+export function decodeSeason(value: unknown): Season | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const v = value as Partial<Season>;
+  if (v.version !== SEASON_VERSION || typeof v.seed !== 'number' || !Array.isArray(v.rounds) || v.rounds.length > ROUNDS) return null;
+  const rounds: RoundRecord[] = [];
+  for (const r of v.rounds as Partial<RoundRecord>[]) {
+    if (!r || !isOrder(r.order) || typeof r.fastest !== 'string' || !codes.has(r.fastest)) return null;
+    rounds.push({ order: r.order.slice(), fastest: r.fastest, weather: r.weather === 'rain' ? 'rain' : 'dry', night: r.night === true });
+  }
+  return { version: SEASON_VERSION, seed: v.seed, settings: cleanRace(v.settings), rounds };
+}
+
+export interface DriverScore {
+  code: string;
+  points: number;
+  wins: number;
+  podiums: number;
+}
+
+/** The drivers' championship: points, then wins, then podiums, then the drivers' own order, so a table is never a coin toss. */
+export function driverStandings(season: Season): DriverScore[] {
+  const table = new Map<string, DriverScore>(GRID.map((e) => [e.driver.code, { code: e.driver.code, points: 0, wins: 0, podiums: 0 }]));
+  for (const round of season.rounds) {
+    round.order.forEach((code, i) => {
+      const row = table.get(code)!;
+      row.points += POINTS_TABLE[i] ?? 0;
+      if (i === 0) row.wins++;
+      if (i < 3) row.podiums++;
+    });
+  }
+  return [...table.values()].sort((a, b) => b.points - a.points || b.wins - a.wins || b.podiums - a.podiums || a.code.localeCompare(b.code));
+}
+
+export interface TeamScore {
+  team: Team;
+  points: number;
+}
+
+export function teamStandings(season: Season): TeamScore[] {
+  const points = new Map<string, number>(TEAMS.map((t) => [t.id, 0]));
+  for (const d of driverStandings(season)) {
+    const team = teamOf(d.code);
+    points.set(team.id, (points.get(team.id) ?? 0) + d.points);
+  }
+  return TEAMS.map((team, i) => ({ team, points: points.get(team.id)!, i }))
+    .sort((a, b) => b.points - a.points || a.i - b.i)
+    .map(({ team, points: p }) => ({ team, points: p }));
+}

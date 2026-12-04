@@ -1,0 +1,155 @@
+import type { Action } from '../core/input';
+import { kmLabel } from '../game/calendar';
+import { buildCircuit } from '../game/circuit';
+import { ROUNDS } from '../game/championship';
+import { SPRING_BLURBS, SPRING_LEVELS, TYRES, TYRE_ORDER, WING_BLURBS, WING_LEVELS } from '../game/data';
+import { entryFor } from '../game/roster';
+import { drawTrackPreview } from '../render/preview';
+import { carPreviewUrl, helmetUrl, lookOf } from '../render/sprites';
+import { clear, h } from './dom';
+import { Menu } from './menu';
+import { circuitLinks } from './links';
+import { selector, type Selector } from './selector';
+import type { AppApi, Screen } from './types';
+
+const wrap = (v: number, dir: number, n: number): number => (((v + dir) % n) + n) % n;
+
+/**
+ * The paddock before a Grand Prix of the championship: the circuit and the forecast, and what the pit wall can still change (the
+ * tyres to start on, the wings, the suspension) before the lights.
+ */
+export function createPaddockScreen(app: AppApi): Screen {
+  const info = app.nextRound()!;
+  const { event, conditions, round } = info;
+  const entry = entryFor(info.settings.driver);
+  const setup = { ...info.settings.setup };
+  const menu = new Menu((k) => app.sfx(k));
+
+  const canvas = h('canvas', { class: 'track-preview', width: 360, height: 200 });
+  drawTrackPreview(canvas, buildCircuit(event, info.settings.width));
+  const preview = h('img', { class: 'car-preview small', alt: 'Your car' });
+  const car = h('div', { class: 'driver-card' });
+  const refreshCar = (): void => {
+    preview.src = carPreviewUrl(lookOf(entry.team, entry.driver), 300, TYRES[setup.tyre].color);
+    clear(car);
+    car.append(h('img', { src: helmetUrl(entry.team, entry.driver, 96), alt: '' }), h('div', null, h('b', null, entry.driver.name), h('small', null, `#${entry.driver.number}  ·  ${entry.team.name}`)));
+  };
+
+  const pills = h(
+    'div',
+    { class: 'forecast' },
+    h('span', { class: `pill-tag${conditions.weather === 'rain' ? ' rain' : ''}` }, conditions.weather === 'rain' ? 'RAIN' : 'DRY'),
+    h('span', { class: `pill-tag${conditions.night ? ' night' : ''}` }, conditions.night ? 'NIGHT' : 'DAY'),
+    h('span', { class: 'pill-tag' }, `${info.settings.laps} ${info.settings.laps === 1 ? 'LAP' : 'LAPS'}`),
+  );
+  const advice = h('p', { class: 'setup-tip' }, conditions.weather === 'rain' ? 'The road is wet: WET tyres are the only ones that grip.' : 'A dry road: SOFT grips most, HARD lasts longest.');
+
+  const tyreSel: Selector = selector(
+    'START TYRES',
+    () => {
+      const t = TYRES[setup.tyre];
+      return [h('span', { class: 'sel-inline' }, h('span', { class: 'swatch', style: `background:${t.color}` }), h('strong', null, t.name)), h('small', null, t.blurb)];
+    },
+    (d) => {
+      setup.tyre = TYRE_ORDER[wrap(TYRE_ORDER.indexOf(setup.tyre), d, TYRE_ORDER.length)]!;
+      tyreSel.refresh();
+      refreshCar();
+      app.setSeasonSetup(setup);
+      app.sfx('move');
+    },
+  );
+  const wingSel: Selector = selector(
+    'WINGS',
+    () => [h('strong', null, WING_LEVELS[setup.wing]!), h('small', null, WING_BLURBS[setup.wing]!)],
+    (d) => {
+      setup.wing = wrap(setup.wing, d, WING_LEVELS.length);
+      wingSel.refresh();
+      app.setSeasonSetup(setup);
+      app.sfx('move');
+    },
+  );
+  const springSel: Selector = selector(
+    'SUSPENSION',
+    () => [h('strong', null, SPRING_LEVELS[setup.spring]!), h('small', null, SPRING_BLURBS[setup.spring]!)],
+    (d) => {
+      setup.spring = wrap(setup.spring, d, SPRING_LEVELS.length);
+      springSel.refresh();
+      app.setSeasonSetup(setup);
+      app.sfx('move');
+    },
+  );
+  refreshCar();
+
+  const nextRow = (): void => {
+    menu.handle('down');
+  };
+  const arrows = (sel: Selector): { onLeft: () => void; onRight: () => void; onActivate: () => void } => ({
+    onLeft: () => sel.step(-1),
+    onRight: () => sel.step(1),
+    onActivate: nextRow,
+  });
+
+  const standingsBtn = h('button', { class: 'btn pill', type: 'button' }, 'STANDINGS');
+  menu.add({
+    el: standingsBtn,
+    onActivate: () => {
+      app.sfx('select');
+      app.openStandings();
+    },
+  });
+  menu.add({ el: tyreSel.el, ...arrows(tyreSel) });
+  menu.select(1, false);
+  menu.add({ el: wingSel.el, ...arrows(wingSel) });
+  menu.add({ el: springSel.el, ...arrows(springSel) });
+  const startBtn = h('button', { class: 'btn big primary', type: 'button' }, 'START RACE');
+  const backBtn = h('button', { class: 'btn', type: 'button' }, 'QUIT TO MENU');
+  menu.add({
+    el: startBtn,
+    onActivate: () => {
+      app.sfx('select');
+      app.beginRound();
+    },
+  });
+  const quit = (): void => {
+    app.sfx('back');
+    app.toTitle();
+  };
+  menu.add({ el: backBtn, onActivate: quit });
+
+  const el = h(
+    'div',
+    { class: 'screen setup paddock' },
+    h(
+      'div',
+      { class: 'panel wide' },
+      h('div', { class: 'panel-head' }, h('h2', null, `ROUND ${round + 1} OF ${ROUNDS}`), standingsBtn),
+      h(
+        'div',
+        { class: 'setup-grid' },
+        h(
+          'div',
+          { class: 'car-card' },
+          h('div', { class: 'race-card' }, canvas, h('div', { class: 'race-name' }, event.gp), h('div', { class: 'race-info' }, `${event.venue}  ·  ${event.country}  ·  ${kmLabel(event)}`), circuitLinks(event)),
+          pills,
+          advice,
+          preview,
+          car,
+        ),
+        h('div', { class: 'rows' }, tyreSel.el, wingSel.el, springSel.el, h('div', { class: 'actions' }, startBtn, backBtn)),
+      ),
+      h('p', { class: 'hint kbd' }, '↑ ↓ select   ·   ← → change   ·   ENTER confirm'),
+    ),
+  );
+
+  return {
+    el,
+    // The season is saved after every race: leaving the paddock loses nothing.
+    onAction: (action: Action) => {
+      if (action === 'pause') {
+        quit();
+        return true;
+      }
+      return menu.handle(action);
+    },
+  };
+}

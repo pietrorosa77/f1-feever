@@ -1,0 +1,348 @@
+import { TAU, clamp } from '../core/math';
+import type { Car } from '../game/car';
+import type { Race, RaceEvent } from '../game/race';
+import { SkidTrails, type Trail } from './skidMarks';
+import type { ViewRect } from './trackView';
+
+type Kind = 'smoke' | 'spark' | 'dust' | 'spray' | 'splash' | 'debris' | 'flash' | 'ring';
+
+interface Particle {
+  kind: Kind;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  life: number;
+  max: number;
+  size: number;
+  grow: number;
+  rot: number;
+  vr: number;
+  color: string;
+  alpha: number;
+  drag: number;
+}
+
+const MAX_PARTICLES = 1500;
+const rnd = (a: number, b: number): number => a + Math.random() * (b - a);
+
+/** A soft round puff of one colour, made once: smoke and spray are drawn from it, which is cheaper than a gradient each and has no hard edge. */
+const puffs = new Map<string, HTMLCanvasElement>();
+function puff(color: string): HTMLCanvasElement {
+  let sprite = puffs.get(color);
+  if (!sprite) {
+    sprite = document.createElement('canvas');
+    sprite.width = sprite.height = 64;
+    const g = sprite.getContext('2d')!;
+    g.fillStyle = color;
+    g.fillRect(0, 0, 64, 64);
+    // The edge fades to nothing: the colour is kept and only the alpha is shaped.
+    g.globalCompositeOperation = 'destination-in';
+    const alpha = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    alpha.addColorStop(0, 'rgba(0,0,0,1)');
+    alpha.addColorStop(0.45, 'rgba(0,0,0,0.7)');
+    alpha.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = alpha;
+    g.fillRect(0, 0, 64, 64);
+    puffs.set(color, sprite);
+  }
+  return sprite;
+}
+
+export class Effects {
+  private pool: Particle[] = [];
+  private count = 0;
+  private readonly additive: Particle[] = [];
+  private readonly skids = new SkidTrails();
+
+  clear(): void {
+    this.count = 0;
+    this.skids.clear();
+  }
+
+  /** The tyre marks made since the last call, to be printed into the ground. */
+  takeSkids(): Trail[] {
+    return this.skids.take();
+  }
+
+  private spawn(kind: Kind, x: number, y: number, vx: number, vy: number, life: number, size: number, grow: number, color: string, alpha = 1, drag = 0): Particle | null {
+    if (this.count >= MAX_PARTICLES) return null;
+    let p = this.pool[this.count];
+    if (!p) {
+      p = { kind, x, y, vx, vy, life, max: life, size, grow, rot: 0, vr: 0, color, alpha, drag };
+      this.pool[this.count] = p;
+    } else {
+      p.kind = kind;
+      p.x = x;
+      p.y = y;
+      p.vx = vx;
+      p.vy = vy;
+      p.life = life;
+      p.max = life;
+      p.size = size;
+      p.grow = grow;
+      p.rot = 0;
+      p.vr = 0;
+      p.color = color;
+      p.alpha = alpha;
+      p.drag = drag;
+    }
+    this.count++;
+    return p;
+  }
+
+  /* ---------------------------------------------------------- event reactions */
+
+  handle(e: RaceEvent): void {
+    switch (e.type) {
+      case 'impact': {
+        const n = Math.min(14, Math.round(e.strength / 40));
+        for (let i = 0; i < n; i++) {
+          const a = Math.random() * TAU;
+          const s = rnd(80, 320);
+          this.spawn('spark', e.x, e.y, Math.cos(a) * s, Math.sin(a) * s, rnd(0.15, 0.4), 2, 0, '#ffc857', 1, 2.5);
+        }
+        if (e.strength > 160) {
+          for (let i = 0; i < 3; i++) this.spawn('dust', e.x, e.y, rnd(-50, 50), rnd(-50, 50), rnd(0.4, 0.8), 6, 22, '#c8c0b0', 0.55);
+          for (let i = 0; i < 4; i++) {
+            const p = this.spawn('debris', e.x, e.y, rnd(-220, 220), rnd(-220, 220), rnd(0.6, 1.2), rnd(1.5, 3), 0, '#1d1d22', 1, 1.6);
+            if (p) {
+              p.rot = rnd(0, TAU);
+              p.vr = rnd(-12, 12);
+            }
+          }
+        }
+        break;
+      }
+      case 'respawn':
+        this.spawn('ring', e.x, e.y, 0, 0, 0.6, 14, 120, '#ffffff', 0.8);
+        break;
+      default:
+        break;
+    }
+  }
+
+  /* -------------------------------------------------------------------- update */
+
+  /** `views` are the world rectangles the players are looking at: weather is only made where somebody can see it. */
+  update(dt: number, race: Race, views: readonly ViewRect[], dustColor: string): void {
+    const rain = race.weather === 'rain';
+    for (const car of race.cars) this.emitFromCar(car, dt, dustColor, rain, views);
+    if (rain) for (const view of views) this.emitRain(dt, view);
+
+    for (let i = this.count - 1; i >= 0; i--) {
+      const p = this.pool[i]!;
+      p.life -= dt;
+      if (p.life <= 0) {
+        const last = this.pool[this.count - 1]!;
+        this.pool[this.count - 1] = p;
+        this.pool[i] = last;
+        this.count--;
+        continue;
+      }
+      const damp = p.drag > 0 ? Math.exp(-p.drag * dt) : 1;
+      p.vx *= damp;
+      p.vy *= damp;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.size = Math.max(0, p.size + p.grow * dt);
+      p.rot += p.vr * dt;
+    }
+  }
+
+  private emitFromCar(car: Car, dt: number, dustColor: string, rain: boolean, views: readonly ViewRect[]): void {
+    const near = views.some((v) => car.x > v.x0 - 500 && car.x < v.x1 + 500 && car.y > v.y0 - 500 && car.y < v.y1 + 500);
+    const c = Math.cos(car.angle);
+    const s = Math.sin(car.angle);
+    const half = car.spec.length / 2;
+    const rx = car.x - c * half * 0.62;
+    const ry = car.y - s * half * 0.62;
+    const lateral = car.spec.width * 0.42;
+
+    const wheel = car.index * 2;
+    if (car.skid > 0.2 && car.pitStage === 'none') {
+      [-1, 1].forEach((side, k) => {
+        const wx = rx - s * lateral * side;
+        const wy = ry + c * lateral * side;
+        this.skids.add(wheel + k, wx, wy, (0.18 + 0.3 * car.skid) * (rain ? 0.4 : 1));
+        if (near && Math.random() < dt * 38 * car.skid) {
+          this.spawn('smoke', wx, wy, rnd(-12, 12) - car.vx * 0.05, rnd(-12, 12) - car.vy * 0.05, rnd(0.45, 0.9), 5, 16, rain ? '#cdd9e6' : '#e4e4e8', 0.4 * car.skid + 0.1);
+        }
+      });
+    } else {
+      this.skids.end(wheel);
+      this.skids.end(wheel + 1);
+    }
+    if (!near) return;
+
+    if (car.offroad && car.speed > 130 && Math.random() < dt * 40) {
+      this.spawn('dust', rx, ry, rnd(-25, 25), rnd(-25, 25), rnd(0.5, 1), 5, 18, dustColor, 0.45);
+    }
+
+    // The spray a car throws up in the rain, from behind its wheels: a cloud that hangs where the car has been.
+    if (rain && car.speed > 120 && !car.offroad && car.pitStage === 'none') {
+      const rate = dt * (22 + 46 * clamp(car.speed / 520, 0, 1));
+      for (const side of [-1, 1]) {
+        if (Math.random() >= rate * 0.5) continue;
+        const wx = rx - s * lateral * side * 0.8;
+        const wy = ry + c * lateral * side * 0.8;
+        this.spawn('spray', wx, wy, -c * rnd(10, 60) + rnd(-18, 18), -s * rnd(10, 60) + rnd(-18, 18), rnd(0.5, 0.95), 4, rnd(26, 44), '#dbe6f3', 0.26 * clamp(0.4 + car.speed / 500, 0.4, 1), 1.4);
+      }
+    }
+
+    // A car that has been knocked about smokes.
+    const health = car.health;
+    if (health < 0.5 && car.pitStage === 'none') {
+      const rate = (0.5 - health) * 90;
+      if (Math.random() < dt * rate) {
+        const g = 30 + 10 * Math.floor(rnd(0, 5));
+        this.spawn('smoke', car.x + c * half * 0.3, car.y + s * half * 0.3, rnd(-14, 14), rnd(-14, 14), rnd(0.6, 1.2), 5, 14, `rgb(${g},${g},${g})`, 0.65);
+      }
+    }
+    // The wheel guns at a stop.
+    if (car.pitStage === 'service' && Math.random() < dt * 22) {
+      const side = Math.random() < 0.5 ? -1 : 1;
+      const axle = Math.random() < 0.5 ? 1 : -1;
+      this.spawn('spark', car.x + c * half * 0.6 * axle - s * lateral * side * 1.3, car.y + s * half * 0.6 * axle + c * lateral * side * 1.3, rnd(-90, 90), rnd(-90, 90), rnd(0.12, 0.25), 2, 0, '#ffe08a', 1, 2);
+    }
+  }
+
+  /** Drops landing on the road in view: little rings that open and fade. */
+  private emitRain(dt: number, view: ViewRect): void {
+    const w = view.x1 - view.x0;
+    const h = view.y1 - view.y0;
+    let n = (w * h * dt) / 9000;
+    while (n > 0) {
+      if (n < 1 && Math.random() >= n) break;
+      n--;
+      this.spawn('splash', view.x0 + Math.random() * w, view.y0 + Math.random() * h, 0, 0, rnd(0.18, 0.34), 0.6, rnd(18, 28), '#dbe9f7', 0.55);
+    }
+  }
+
+  /* --------------------------------------------------------------------- draw */
+
+  /** The bright particles, for night mode to light the dark with: where, how far it shines, how brightly and in what colour. */
+  eachGlow(view: ViewRect, fn: (x: number, y: number, radius: number, brightness: number, color: string) => void): void {
+    const m = 200;
+    for (let i = 0; i < this.count; i++) {
+      const p = this.pool[i]!;
+      if (p.kind !== 'spark') continue;
+      if (p.x < view.x0 - m || p.x > view.x1 + m || p.y < view.y0 - m || p.y > view.y1 + m) continue;
+      const brightness = Math.min(1, p.life * 4) * 0.8;
+      if (brightness > 0.05) fn(p.x, p.y, 26, brightness, p.color);
+    }
+  }
+
+  drawParticles(ctx: CanvasRenderingContext2D, view: ViewRect): void {
+    const m = 80;
+    const additive = this.additive;
+    additive.length = 0;
+    for (let i = 0; i < this.count; i++) {
+      const p = this.pool[i]!;
+      if (p.x < view.x0 - m || p.x > view.x1 + m || p.y < view.y0 - m || p.y > view.y1 + m) continue;
+      switch (p.kind) {
+        case 'smoke':
+        case 'dust':
+        case 'spray': {
+          const t = 1 - p.life / p.max;
+          ctx.globalAlpha = p.alpha * (1 - t) * Math.min(1, t * 6 + 0.35);
+          // The sprite is a puff 64 pixels across, drawn as big as the particle is.
+          ctx.drawImage(puff(p.color), p.x - p.size, p.y - p.size, p.size * 2, p.size * 2);
+          break;
+        }
+        case 'debris': {
+          ctx.globalAlpha = Math.min(1, p.life * 2);
+          ctx.save();
+          ctx.translate(p.x, p.y);
+          ctx.rotate(p.rot);
+          ctx.fillStyle = p.color;
+          ctx.fillRect(-p.size, -p.size * 0.6, p.size * 2, p.size * 1.2);
+          ctx.restore();
+          break;
+        }
+        default:
+          additive.push(p);
+      }
+    }
+
+    ctx.globalCompositeOperation = 'lighter';
+    for (const p of additive) {
+      const t = 1 - p.life / p.max;
+      switch (p.kind) {
+        case 'flash': {
+          ctx.globalAlpha = p.alpha * (1 - t);
+          ctx.fillStyle = p.color;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, Math.max(0.1, p.size), 0, TAU);
+          ctx.fill();
+          break;
+        }
+        case 'ring':
+        case 'splash': {
+          ctx.globalAlpha = p.alpha * (1 - t);
+          ctx.strokeStyle = p.color;
+          ctx.lineWidth = p.kind === 'splash' ? 0.9 : 1 + 4 * (1 - t);
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.size, 0, TAU);
+          ctx.stroke();
+          break;
+        }
+        case 'spark': {
+          ctx.globalAlpha = Math.min(1, p.life * 5);
+          ctx.strokeStyle = p.color;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(p.x, p.y);
+          ctx.lineTo(p.x - p.vx * 0.035, p.y - p.vy * 0.035);
+          ctx.stroke();
+          break;
+        }
+        default:
+          break;
+      }
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
+  }
+}
+
+/* -------------------------------------------------------------- rain on the lens */
+
+const STREAKS = 150;
+const streakX = new Float32Array(STREAKS);
+const streakY = new Float32Array(STREAKS);
+const streakLen = new Float32Array(STREAKS);
+const streakSpeed = new Float32Array(STREAKS);
+for (let i = 0; i < STREAKS; i++) {
+  streakX[i] = Math.random();
+  streakY[i] = Math.random();
+  streakLen[i] = 0.6 + Math.random() * 0.8;
+  streakSpeed[i] = 0.75 + Math.random() * 0.6;
+}
+
+/** Streaks of rain falling across the screen, slanted by the wind: drawn over the picture of the world, in pixels. */
+export function drawRainOverlay(ctx: CanvasRenderingContext2D, w: number, h: number, time: number, k: number): void {
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = 'rgba(205,222,240,0.34)';
+  ctx.lineWidth = Math.max(1, 1.3 * k);
+  ctx.beginPath();
+  const slant = 0.3;
+  const len = 34 * k;
+  for (let i = 0; i < STREAKS; i++) {
+    const fall = (time * 1.45 * streakSpeed[i]! + streakY[i]!) % 1;
+    const y = fall * (h + len * 2) - len;
+    const x = (((streakX[i]! * (w + h * slant) - fall * h * slant * 0.2) % (w + h * slant)) + w + h * slant) % (w + h * slant) - h * slant * 0.5;
+    const l = len * streakLen[i]!;
+    ctx.moveTo(x, y);
+    ctx.lineTo(x - l * slant, y + l);
+  }
+  ctx.stroke();
+  // The sky is dull: a cool tint over everything, darker at the edges.
+  const g = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.3, w / 2, h / 2, Math.max(w, h) * 0.75);
+  g.addColorStop(0, 'rgba(40,58,82,0.12)');
+  g.addColorStop(1, 'rgba(20,32,52,0.34)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, w, h);
+  ctx.restore();
+}
