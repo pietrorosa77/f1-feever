@@ -4,6 +4,7 @@ import { AIDriver } from './ai';
 import { Car, maxTurnRate, type CarSetup, type Surface } from './car';
 import {
   AERO,
+  CAR_MODEL,
   DIFFICULTIES,
   DRAFT,
   ERS,
@@ -147,8 +148,10 @@ const PIT_PACE = 1.5;
 export const PIT_LIMIT = 190 * PIT_PACE;
 const PIT_BRAKE = 640 * PIT_PACE;
 const PIT_ACCEL = 520 * PIT_PACE;
-const PIT_RAMP = 300;
-const PIT_APPROACH = 100;
+const PIT_RAMP = 480;
+const PIT_APPROACH = 150;
+/** How far behind another car in the lane a car keeps: the lane has no room to pass in, so cars follow one another, a car and a little more apart. */
+const PIT_FOLLOW = CAR_MODEL.length + 40;
 /** The turn out of a bay into the lane (the radius of the quarter of a circle), and how fast a car goes through it, backwards or forwards. */
 const BAY_TURN = 70;
 const BAY_SPEED = 120 * PIT_PACE;
@@ -832,6 +835,23 @@ export class Race {
     return lerp(box, away, smooth((u - car.pitBox) / PIT_APPROACH));
   }
 
+  /**
+   * How fast a car in the pit lane may go for it not to run into the car in front of it: it stops short of it, as far as it can brake,
+   * and a car that is too close drops back until it has the room.
+   */
+  private laneCap(car: Car): number {
+    let cap = Infinity;
+    for (const o of this.cars) {
+      if (o === car || o.pitG >= 0 || (o.pitStage !== 'in' && o.pitStage !== 'out')) continue;
+      const ahead = o.pitU - car.pitU;
+      if (ahead < 0 || (ahead === 0 && o.index > car.index) || ahead > PIT_FOLLOW * 4) continue;
+      // On the inside of a bend the lane is shorter than the distance along the road says, so the gap is the least of the two.
+      const room = Math.min(ahead, Math.hypot(o.x - car.x, o.y - car.y)) - PIT_FOLLOW;
+      cap = Math.min(cap, Math.max(0, o.speed + (room >= 0 ? Math.sqrt(2 * PIT_BRAKE * 0.5 * room) : 2 * room)));
+    }
+    return cap;
+  }
+
   /** A car in the pit lane is driven along the lane by the race: it brakes for the limit and for its box, is serviced, and pulls away. */
   private stepPit(car: Car, dt: number): void {
     const pit = this.track.pit!;
@@ -857,7 +877,7 @@ export class Race {
       // Brake for the limit, and for the box, so as to stop on it.
       const toBox = Math.max(0, car.pitBox - car.pitU);
       const brakeTo = Math.sqrt(2 * PIT_BRAKE * 0.8 * toBox) + 8 * PIT_PACE;
-      const want = Math.min(PIT_LIMIT, brakeTo);
+      const want = Math.min(PIT_LIMIT, brakeTo, this.laneCap(car));
       v = v > want ? Math.max(want, v - PIT_BRAKE * 1.6 * dt) : Math.min(want, v + PIT_ACCEL * dt);
       if (toBox < 1.5 && v < 25 * PIT_PACE) {
         car.pitU = car.pitBox;
@@ -875,7 +895,9 @@ export class Race {
         this.emit({ type: 'pit', car: car.index, stage: 'stop' });
       }
     } else {
-      v = Math.min(car.pitG >= 0 ? BAY_SPEED : PIT_LIMIT * 1.1, v + PIT_ACCEL * dt);
+      const top = car.pitG >= 0 ? BAY_SPEED : PIT_LIMIT * 1.1;
+      const cap = car.pitG >= 0 ? Infinity : this.laneCap(car);
+      v = v > cap ? Math.max(cap, v - PIT_BRAKE * dt) : Math.min(top, cap, v + PIT_ACCEL * dt);
     }
     if (car.pitG >= 0) {
       // Still on the way from the bay to the lane (or in the bay, being serviced): the car follows that way, and faces along it.

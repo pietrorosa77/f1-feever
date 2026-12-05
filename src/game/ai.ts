@@ -11,6 +11,8 @@ import { TrackPoint } from './track';
 const WEAVE_PERIOD = 1.25;
 const WEAVE_AMOUNT = 0.75;
 const WEAVE_UNTIL = 0.97;
+/** The half width of the road that the line through a bend is made for: the road is wider than that now, and a driver does not cut a tighter inside line for it. */
+const APEX_ROAD = 150;
 
 /** Something on the road ahead that a car would rather not drive into: how far from its middle the car's middle has to stay, where across the road it is, and how far ahead. */
 interface Obstacle {
@@ -79,7 +81,8 @@ export class AIDriver {
     const pt = this.look;
     race.track.pointAt(loc.s + look, pt);
     let lat = car.ai.laneBias * pt.hw * 0.5;
-    lat += -Math.sign(pt.kappa) * Math.min(1, Math.abs(pt.kappa) * 260 * PACE) * pt.hw * 0.45;
+    // Towards the inside of a bend, as far as a road of the usual width allows: on the wider stretches the corner is still the one the speed was planned for.
+    lat += -Math.sign(pt.kappa) * Math.min(1, Math.abs(pt.kappa) * 260 * PACE) * Math.min(pt.hw, APEX_ROAD) * 0.45;
     // Out of the way of the cars that are on a timed lap: at the edge of the road, on the right.
     if (this.slow) lat = lat * 0.3 - pt.hw * 0.5;
     // On the grid, and up to the line, a car keeps to its own column: the cars of the other one are only a few feet away.

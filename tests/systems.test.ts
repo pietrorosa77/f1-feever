@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { TAU } from '../src/core/math';
 import { buildCircuit } from '../src/game/circuit';
-import { AERO, DEFAULT_SETUP, ERS, PACE, STOP_PENALTY, TYRES, TYRE_TEMP, WEATHERS, plannedStop, tempGrip, tyreForDistance } from '../src/game/data';
+import { AERO, CAR_MODEL, DEFAULT_SETUP, ERS, PACE, STOP_PENALTY, TYRES, TYRE_TEMP, WEATHERS, plannedStop, tempGrip, tyreForDistance } from '../src/game/data';
 import { DEFAULT_RACE, createQualifying, createRace } from '../src/game/session';
 import { TrackPoint } from '../src/game/track';
 import { alone, drive, event, makeRace, makeSession, run } from './helpers';
@@ -52,6 +52,25 @@ describe('tyre wear and the stop that has to be made', () => {
     expect(tyreForDistance(0.2)).toBe('soft');
     expect(tyreForDistance(0.4)).toBe('medium');
     expect(tyreForDistance(0.7)).toBe('hard');
+  });
+
+  it('keeps the cars in the pit lane one behind the other, not through one another', () => {
+    const race = makeRace('MNZ', { laps: 3 }, true);
+    const pit = race.track.pit!;
+    let closest = Infinity;
+    let busiest = 0;
+    run(race, 400, () => {
+      // The cars driving along the lane, past the way in from the road and short of the way out to it.
+      const lane = race.cars.filter((c) => (c.pitStage === 'in' || c.pitStage === 'out') && c.pitG < 0 && c.pitU > pit.entry + 600 && c.pitU < pit.exit - 200);
+      busiest = Math.max(busiest, lane.length);
+      for (let i = 0; i < lane.length; i++) {
+        for (let j = i + 1; j < lane.length; j++) closest = Math.min(closest, Math.hypot(lane[i]!.x - lane[j]!.x, lane[i]!.y - lane[j]!.y));
+      }
+    });
+    expect(race.cars.every((c) => c.pitStops >= 1)).toBe(true);
+    // A crowd in the lane at once, and no two of them nearer than a car is wide.
+    expect(busiest).toBeGreaterThanOrEqual(4);
+    expect(closest).toBeGreaterThan(CAR_MODEL.width);
   });
 
   it('gives a player who finishes without a stop the penalty, and classifies them by the time with it', () => {

@@ -296,7 +296,8 @@ export class TrackView {
     TEAMS.forEach((team, i) => {
       const primary = team.livery.primary;
       if (!this.session) {
-        const w = pit.bayWidth * 2 - 6;
+        // A car's length and a little over, so that the car stops with its nose on the line across the front of the box.
+        const w = CAR_MODEL.length + 9;
         const h = pit.workWidth - 4;
         stand(pit.boxes[i]!, pit.boxOffset, () => {
           ctx.fillStyle = rgba(primary, 0.3);

@@ -127,7 +127,7 @@ export class HazardField {
       const s = (((ref.progress + this.rng.range(1300 * PACE, 3400 * PACE)) % L) + L) % L;
       const u = s > L / 2 ? s - L : s;
       // Not on the start straight, where the grid and the pit lane are.
-      if (u > -2400 && u < 1700) continue;
+      if (u > -2700 && u < 2000) continue;
       const pt = race.track.pointAt(s, this.pt);
       // Always to one side of the middle, so there is room to go round it.
       const lateral = this.rng.sign() * pt.hw * this.rng.range(0.22, 0.6);

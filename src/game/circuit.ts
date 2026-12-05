@@ -29,12 +29,12 @@ const EXCLUDE_ARC = 450 * PACE;
  * The pit lane, from the edge of the road outwards: a gap, the fast lane where the cars drive, and beside it a band as deep as a
  * car is long. In a race the band is the working lane, with the box of each team where a car stops to be serviced; in a session it
  * holds the garage bays, where a car waits nose to the lane. Then the barrier. It is all measured in cars, so what it holds are
- * whole cars.
+ * whole cars: the fast lane is nearly two cars wide (the road is eight and a half), and a bay is half as wide again as a car.
  */
-const PIT_GAP = 22;
-const FAST_LANE = CAR_MODEL.width * 1.2;
-const WORK_LANE = CAR_MODEL.width * 1.25;
-const BAY_WIDTH = CAR_MODEL.width + 10;
+const PIT_GAP = 30;
+const FAST_LANE = CAR_MODEL.width * 1.8;
+const WORK_LANE = CAR_MODEL.width * 1.9;
+const BAY_WIDTH = CAR_MODEL.width * 1.5;
 const BAY_DEPTH = CAR_MODEL.length + 4;
 const PIT_WALL = 6;
 /** The room the pit lane, the boxes and the bays need between the edge of the road and the barrier. */
@@ -45,14 +45,20 @@ export const PIT_BOX_GAP = BAY_WIDTH * 2 + 6;
  * The lane runs this far either side of the middle of its boxes. The middle is put where the start straight is straightest and has
  * the most room, between these two distances from the line: the exit is always past the line, so that an out lap is a lap.
  */
-const PIT_HALF = 1200;
+const PIT_HALF = 1500;
 const PIT_MIDDLE_FROM = -800;
 const PIT_MIDDLE_TO = 100;
 const PIT_MIDDLE_STEP = 100;
 /** Where the middle of the boxes is when the room is the same everywhere. */
 const PIT_MIDDLE_USUAL = -300;
 /** How much further apart than on a straight the bays of a pit lane may be put, on the inside of a bend. */
-const PIT_STRETCH = 1.1;
+const PIT_STRETCH = 1.4;
+/**
+ * How much of the distance between two bays has to be left, at the far side of the bays, once they have been put further apart: a
+ * lane in a bend that squeezes them by more puts the cars in them on top of one another. The wider the road, the further the lane is
+ * from the middle of a bend, and the more it is squeezed.
+ */
+const PIT_KEPT = 0.85;
 /** How deep a garage behind the barrier is when the circuit has the room for it. */
 const GARAGE_DEPTH = 96;
 /** Parts of the road this far away along the lap are other roads, as far as the room beside the start straight goes. */
@@ -401,32 +407,94 @@ function planPit(L: number, s: Float64Array, n: number, x: Float64Array, y: Floa
       if (inside === side) bend[k]![i] = 1 / Math.abs(kappa[i]!) - hw[i]! - INNER_MARGIN;
     }
   }
+  // Where the boxes and the bays are along a lane on side `sd` that has its middle at `mid`. They are an even distance apart along
+  // their own line, which on the inside of a bend is shorter than the road: there they are put further apart (by a third at the
+  // most), so that the cars in the bays do not run into one another at their tails. Never closer together on the outside of a bend.
+  // `kept` is the least of the distance between two neighbours that is left on the line, when a bend squeezes it by more than that.
+  const ordered = zone.slice().sort((a, b) => signed(a) - signed(b));
+  const us = ordered.map(signed);
+  // The way the road's normal points at each of these samples, as the track will have it: the middle of the two roads that meet there.
+  const normals = ordered.map((i): [number, number] => {
+    const p = (i - 1 + n) % n;
+    const q = (i + 1) % n;
+    const l0 = Math.hypot(x[i]! - x[p]!, y[i]! - y[p]!) || 1e-6;
+    const l1 = Math.hypot(x[q]! - x[i]!, y[q]! - y[i]!) || 1e-6;
+    const tx = (x[i]! - x[p]!) / l0 + (x[q]! - x[i]!) / l1;
+    const ty = (y[i]! - y[p]!) / l0 + (y[q]! - y[i]!) / l1;
+    const l = Math.hypot(tx, ty) || 1;
+    return [ty / l, -tx / l];
+  });
+  const rows = TEAMS.map((_, t) => (t - (TEAMS.length - 1) / 2) * PIT_BOX_GAP);
+  const bayRows = rows.flatMap((a) => [a - BAY_WIDTH / 2, a + BAY_WIDTH / 2]);
+  const far = PIT_GAP + FAST_LANE + BAY_DEPTH;
+  const boxFar = PIT_GAP + FAST_LANE + WORK_LANE / 2;
+  const lay = (sd: 1 | -1, mid: number, farthest: number, arcs: readonly number[]): { at: number[]; kept: number } => {
+    // The line `farthest` from the edge of the road, as it is drawn: how long each stretch of it is next to the same stretch of the road.
+    const cum = new Float64Array(us.length);
+    const line = new Float64Array(us.length);
+    let px = 0;
+    let py = 0;
+    for (let j = 0; j < us.length; j++) {
+      const i = ordered[j]!;
+      const d = sd * (hw[i]! + farthest);
+      const qx = x[i]! + normals[j]![0] * d;
+      const qy = y[i]! + normals[j]![1] * d;
+      if (j > 0) {
+        const du = us[j]! - us[j - 1]!;
+        const chord = Math.hypot(qx - px, qy - py);
+        cum[j] = cum[j - 1]! + du * clamp(chord / du, 1 / PIT_STRETCH, 1);
+        line[j] = line[j - 1]! + chord;
+      }
+      px = qx;
+      py = qy;
+    }
+    // The length of a line up to the distance u from the line, and the distance for a given length (both by sample).
+    const lengthAt = (of: Float64Array, u: number): number => {
+      let j = 1;
+      while (j < us.length - 1 && us[j]! < u) j++;
+      const t = clamp((u - us[j - 1]!) / Math.max(1e-6, us[j]! - us[j - 1]!), 0, 1);
+      return lerp(of[j - 1]!, of[j]!, t);
+    };
+    const distanceAt = (length: number): number => {
+      let j = 1;
+      while (j < us.length - 1 && cum[j]! < length) j++;
+      const t = clamp((length - cum[j - 1]!) / Math.max(1e-6, cum[j]! - cum[j - 1]!), 0, 1);
+      return lerp(us[j - 1]!, us[j]!, t);
+    };
+    const from = lengthAt(cum, mid);
+    const at = arcs.map((a) => distanceAt(from + a));
+    let kept = 1;
+    for (let j = 1; j < at.length; j++) kept = Math.min(kept, (lengthAt(line, at[j]!) - lengthAt(line, at[j - 1]!)) / (arcs[j]! - arcs[j - 1]!));
+    return { at, kept };
+  };
+
   // The middle of the boxes goes where the lane falls the least short of the room it needs, on whichever side that is: the lane is
   // long, and another part of the circuit in it leaves the bays no place, and the inside of a corner folds them over one another (a
-  // gentle bend is no matter; a tight one is the worse the further from the road, so it counts for more).
+  // gentle bend is no matter; a tight one is the worse the further from the road, so it counts for more). Before any of that, the
+  // bays have to stand clear of one another: a place where a bend squeezes them too much is the last to be chosen.
   const wantGap = PIT_SHOULDER + 30;
   const wantBend = PIT_SHOULDER * 3;
   let middle = PIT_MIDDLE_USUAL;
   let side: 1 | -1 = -1;
-  let space = -Infinity;
   let best = -Infinity;
+  let bestFits = false;
   for (let c = PIT_MIDDLE_FROM; c <= PIT_MIDDLE_TO; c += PIT_MIDDLE_STEP) {
     for (const [k, sd] of [[1, -1], [0, 1]] as const) {
       let short = 0;
-      let least = Infinity;
       for (const i of zone) {
         const u = signed(i);
         if (u < c - reach || u > c + reach) continue;
         short += Math.max(0, wantGap - gap[k]![i]!) + Math.max(0, wantBend - bend[k]![i]!) * 0.5;
-        least = Math.min(least, gap[k]![i]!, bend[k]![i]!);
       }
-      // Where nothing falls short, the usual place wins.
-      const score = -short * (TRACK_SPACING / 100) - Math.abs(c - PIT_MIDDLE_USUAL) * 0.05;
-      if (score > best) {
+      const kept = Math.min(lay(sd, c, far, bayRows).kept, lay(sd, c, boxFar, rows).kept);
+      const fits = kept >= PIT_KEPT;
+      // Where nothing falls short, the usual place wins. Where the bays cannot stand clear anywhere, the least squeezed place does.
+      const score = fits ? -short * (TRACK_SPACING / 100) - Math.abs(c - PIT_MIDDLE_USUAL) * 0.05 : kept;
+      if ((fits && !bestFits) || (fits === bestFits && score > best)) {
         best = score;
+        bestFits = fits;
         middle = c;
         side = sd;
-        space = least;
       }
     }
   }
@@ -440,36 +508,19 @@ function planPit(L: number, s: Float64Array, n: number, x: Float64Array, y: Floa
     if (fade > 0) arr[i] = Math.max(arr[i]!, lerp(arr[i]!, PIT_SHOULDER, fade));
   }
 
-  // Where the boxes and the bays are along the lane. They are an even distance apart along their own line, which on the inside of a
-  // bend is shorter than the road: there they are put a little further apart (by a tenth at the most), so that the cars in the bays
-  // do not run into one another at their tails. Never closer together on the outside of a bend.
-  const ordered = zone.slice().sort((a, b) => signed(a) - signed(b));
-  const us = ordered.map(signed);
-  const stations = (farthest: number, arcs: readonly number[]): number[] => {
-    const rate = (i: number): number => clamp(1 + side * (hw[i]! + farthest) * kappa[i]!, 1 / PIT_STRETCH, 1);
-    const cum = new Float64Array(us.length);
-    for (let j = 1; j < us.length; j++) cum[j] = cum[j - 1]! + (us[j]! - us[j - 1]!) * ((rate(ordered[j]!) + rate(ordered[j - 1]!)) / 2);
-    // The length of the line up to the distance u from the line, and the distance for a given length (both by sample).
-    const lengthAt = (u: number): number => {
-      let j = 1;
-      while (j < us.length - 1 && us[j]! < u) j++;
-      const t = clamp((u - us[j - 1]!) / Math.max(1e-6, us[j]! - us[j - 1]!), 0, 1);
-      return lerp(cum[j - 1]!, cum[j]!, t);
-    };
-    const distanceAt = (length: number): number => {
-      let j = 1;
-      while (j < us.length - 1 && cum[j]! < length) j++;
-      const t = clamp((length - cum[j - 1]!) / Math.max(1e-6, cum[j]! - cum[j - 1]!), 0, 1);
-      return lerp(us[j - 1]!, us[j]!, t);
-    };
-    const from = lengthAt(middle);
-    return arcs.map((a) => distanceAt(from + a));
-  };
-  const rows = TEAMS.map((_, t) => (t - (TEAMS.length - 1) / 2) * PIT_BOX_GAP);
-  const boxes = stations(WORK_LANE / 2 + PIT_GAP + FAST_LANE, rows);
-  const bays = stations(PIT_GAP + FAST_LANE + BAY_DEPTH, rows.flatMap((a) => [a - BAY_WIDTH / 2, a + BAY_WIDTH / 2]));
-  // Behind the barrier, the garages: as deep as the room allows (a barrier and a margin are in between), or not at all.
-  const spare = space - PIT_SHOULDER - 40;
+  const boxes = lay(side, middle, boxFar, rows).at;
+  const bays = lay(side, middle, far, bayRows).at;
+  // Behind the barrier, the garages: as deep as the room along the length of the boxes allows (a barrier and a margin are in
+  // between), or not at all.
+  const beside = side === 1 ? 0 : 1;
+  const garageFrom = boxes[0]! - BAY_WIDTH - 60;
+  const garageTo = boxes[boxes.length - 1]! + BAY_WIDTH + 60;
+  let room = Infinity;
+  for (const i of zone) {
+    const u = signed(i);
+    if (u >= garageFrom && u <= garageTo) room = Math.min(room, gap[beside]![i]!, bend[beside]![i]!);
+  }
+  const spare = room - PIT_SHOULDER - 40;
   const garage = spare >= 40 ? Math.min(GARAGE_DEPTH, spare) : 0;
   return {
     side,

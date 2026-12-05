@@ -30,7 +30,7 @@ describe('the 26 circuits', () => {
         if (t.shL[i]! < MIN_SHOULDER - 0.5 || t.shR[i]! < MIN_SHOULDER - 0.5) faults.push(`run-off ${i}`);
       }
       expect(faults, label).toEqual([]);
-      // Five and a half cars across and a little more where the road swells: never one of the narrower roads of old.
+      // Eight and a half cars across and a little more where the road swells: never one of the narrower roads of old.
       expect(widest * 2, label).toBeGreaterThan(ROAD_WIDTH * 0.95);
       expect(widest * 2, label).toBeLessThan(ROAD_WIDTH * 1.2);
     }
@@ -100,6 +100,31 @@ describe('the 26 circuits', () => {
       expect(pit.boxes[1]! - pit.boxes[0]!, label).toBeGreaterThanOrEqual(pit.bayWidth * 2);
       expect(pit.boxes[0]! - pit.bayWidth, label).toBeGreaterThan(pit.entry);
       expect(pit.boxes.at(-1)! + pit.bayWidth + 80, label).toBeLessThan(pit.exit);
+      // Where the cars really stand, the lane is shorter than the road on the inside of a bend: even there the boxes and the bays are
+      // clear of one another (the road is wide, so the lane is far from the middle of a bend).
+      const pit0 = new TrackPoint();
+      const pit1 = new TrackPoint();
+      const spot = (u: number, off: number, out: TrackPoint): TrackPoint => {
+        t.pointAt(((u % t.length) + t.length) % t.length, out);
+        const d = pit.side * (out.hw + off);
+        out.x += out.nx * d;
+        out.y += out.ny * d;
+        return out;
+      };
+      for (let k = 1; k < pit.boxes.length; k++) {
+        const a = spot(pit.boxes[k - 1]!, pit.boxOffset, pit0);
+        const ax = a.x;
+        const ay = a.y;
+        const b = spot(pit.boxes[k]!, pit.boxOffset, pit1);
+        expect(Math.hypot(b.x - ax, b.y - ay), `${label} box ${k}`).toBeGreaterThan(CAR_MODEL.length + 8);
+      }
+      for (let k = 1; k < pit.bays.length; k++) {
+        const a = spot(pit.bays[k - 1]!, pit.bayOffset, pit0);
+        const ax = a.x;
+        const ay = a.y;
+        const b = spot(pit.bays[k]!, pit.bayOffset, pit1);
+        expect(Math.hypot(b.x - ax, b.y - ay), `${label} bay ${k}`).toBeGreaterThan(CAR_MODEL.width + 4);
+      }
       // The barrier on the pit side lets the bays in, all along the lane.
       const pt = new TrackPoint();
       for (let u = pit.entry; u <= pit.exit; u += 20) {

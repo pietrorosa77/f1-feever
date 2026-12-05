@@ -308,7 +308,8 @@ export class Track {
     const col = k & 1;
     const back = GRID_FIRST + row * GRID_ROW + (col === 1 ? GRID_STAGGER : 0);
     const p = this.pointAt(this.length - back, new TrackPoint());
-    const lateral = (col === 0 ? 1 : -1) * p.hw * 0.36;
+    // The two columns keep to the middle of the road, a car and a quarter either side of the line: the road is far wider than the grid needs.
+    const lateral = (col === 0 ? 1 : -1) * Math.min(p.hw * 0.36, CAR_MODEL.width * 1.25);
     return {
       x: p.x + p.nx * lateral,
       y: p.y + p.ny * lateral,
