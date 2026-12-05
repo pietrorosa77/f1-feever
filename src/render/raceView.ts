@@ -4,6 +4,7 @@ import { touchZoom } from '../core/touch';
 import type { Car } from '../game/car';
 import { PACE, SIM_DT, TYRES, TYRE_ORDER } from '../game/data';
 import type { Race, RaceEvent } from '../game/race';
+import type { LapRecord } from '../game/records';
 import { TrackPoint } from '../game/track';
 import { drawBoostFlame } from './boostFlame';
 import { Effects, drawRainOverlay, drawSpeedVignette } from './effects';
@@ -59,6 +60,8 @@ export interface RaceViewOptions {
   keys: () => HudKeys;
   /** The circuit as the HUD names it. */
   venue: { name: string; code: string };
+  /** The record of the circuit for this kind of race (a lap of a race, or of a session): shown, and beaten live. */
+  record?: LapRecord | null;
   /** Called with the size of a camera shake the view just got, to make the game pad rumble. */
   rumble?: (amount: number) => void;
   /** Asked for again each frame: whether the race is shown at night (see `nightLayer.ts`). Without it, always by day. */
@@ -80,6 +83,8 @@ export class RaceView {
   private readonly showHud: boolean;
   private readonly getKeys: () => HudKeys;
   private readonly venue: { name: string; code: string };
+  /** The record to beat: the one of the circuit, until a lap in this race takes it. */
+  private record: { time: number; driver: string; you: boolean } | null;
   /** Made the first time a frame is drawn at night, so that a race that never is does not pay for it. */
   private nightLayer: NightLayer | null = null;
   /** Seconds left that night mode goes without its coloured glows, because frames have been running late. */
@@ -124,6 +129,7 @@ export class RaceView {
     this.showHud = opts.hud;
     this.getKeys = opts.keys;
     this.venue = opts.venue;
+    this.record = opts.record ? { time: opts.record.time, driver: opts.record.driver, you: opts.record.you } : null;
     this.follow = race.humans[0]?.car ?? race.order[0] ?? race.cars[0]!;
     this.drawOrder = [...race.cars];
     this.trackView = new TrackView(race.track, race.weather === 'rain', ATLASES, race.kind === 'qualifying');
@@ -441,6 +447,17 @@ export class RaceView {
       case 'lap': {
         const car = cars[e.car]!;
         const session = this.race.kind === 'qualifying';
+        // A lap that is quicker than the record of the circuit is the record, for the rest of the race. (A race of one lap has the
+        // start in its lap, which no lap of the record has.)
+        if (this.record && e.time < this.record.time && (session || this.race.laps > 1)) {
+          this.record = { time: e.time, driver: car.entry.driver.name, you: car.human };
+          if (car === this.follow && car.human) {
+            a?.play('best');
+            this.announce({ text: 'TRACK RECORD', sub: formatLap(e.time), color: '#ffd23f', ttl: 2.6, pop: true });
+          } else {
+            this.say(`TRACK RECORD  ${car.entry.driver.code}  ${formatLap(e.time)}`, '#ffd23f', 3.4);
+          }
+        }
         if (car === this.follow) {
           a?.play(e.best ? 'best' : 'lap');
           const left = this.race.laps - e.lap;
@@ -634,6 +651,7 @@ export class RaceView {
       keys: this.getKeys(),
       touch: touch ? { k: touch.layout.k * touch.px, speedoX: touch.layout.speedo.x * touch.px, speedoBottom: touch.layout.speedo.bottom * touch.px } : undefined,
       venue: this.venue,
+      record: this.record,
       night: this.isNight(),
       time: this.time,
     };

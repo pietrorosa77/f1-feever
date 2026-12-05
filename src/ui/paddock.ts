@@ -3,12 +3,13 @@ import { kmLabel } from '../game/calendar';
 import { buildCircuit } from '../game/circuit';
 import { ROUNDS } from '../game/championship';
 import { SPRING_BLURBS, SPRING_LEVELS, TYRES, TYRE_ORDER, WING_BLURBS, WING_LEVELS } from '../game/data';
-import { entryFor } from '../game/roster';
+import { RETIRE_AGE, entryFor } from '../game/roster';
 import { drawTrackPreview } from '../render/preview';
 import { carPreviewUrl, helmetUrl, lookOf } from '../render/sprites';
 import { clear, h } from './dom';
 import { Menu } from './menu';
 import { circuitLinks } from './links';
+import { recordLines } from './records';
 import { selector, type Selector } from './selector';
 import type { AppApi, Screen } from './types';
 
@@ -32,7 +33,15 @@ export function createPaddockScreen(app: AppApi): Screen {
   const refreshCar = (): void => {
     preview.src = carPreviewUrl(lookOf(entry.team, entry.driver), 300, TYRES[setup.tyre].color);
     clear(car);
-    car.append(h('img', { src: helmetUrl(entry.team, entry.driver, 96), alt: '' }), h('div', null, h('b', null, entry.driver.name), h('small', null, `#${entry.driver.number}  ·  ${entry.team.name}`)));
+    car.append(
+      h('img', { src: helmetUrl(entry.team, entry.driver, 96), alt: '' }),
+      h(
+        'div',
+        null,
+        h('b', null, entry.driver.name),
+        h('small', null, `#${entry.driver.number}  ·  ${entry.team.name}  ·  age ${entry.driver.age}  ·  ${entry.driver.age >= RETIRE_AGE ? 'retires after this season' : `contract to ${entry.driver.until}`}`),
+      ),
+    );
   };
 
   const pills = h(
@@ -46,7 +55,7 @@ export function createPaddockScreen(app: AppApi): Screen {
   const advice = h(
     'p',
     { class: 'setup-tip' },
-    (conditions.weather === 'rain' ? 'The road is wet: WET tyres are the only ones that grip, and slicks spin.' : 'A dry road: SOFT grips most, HARD lasts longest.') +
+    (conditions.weather === 'rain' ? 'The road is wet: only WET tyres grip. A slick is a third slower or worse, and it spins.' : 'A dry road: SOFT grips most, HARD lasts longest, and WET tyres are slow and melt.') +
       (conditions.weather === 'dry' && info.settings.weather === 'auto' ? ' Keep an eye on the sky: a shower can come.' : '') +
       (info.settings.laps >= 2 ? ' A pit stop for tyres is compulsory.' : '') +
       (info.settings.qualifying === 'full' ? ' Qualifying comes first: warm the tyres on the out lap, and the grid is made from the lap times.' : ''),
@@ -56,7 +65,8 @@ export function createPaddockScreen(app: AppApi): Screen {
     'START TYRES',
     () => {
       const t = TYRES[setup.tyre];
-      return [h('span', { class: 'sel-inline' }, h('span', { class: 'swatch', style: `background:${t.color}` }), h('strong', null, t.name)), h('small', null, t.blurb)];
+      const advised = conditions.weather === 'rain' && t.id === 'wet';
+      return [h('span', { class: 'sel-inline' }, h('span', { class: 'swatch', style: `background:${t.color}` }), h('strong', null, t.name), advised ? h('span', { class: 'star' }, '  ★ for the rain') : null), h('small', null, t.blurb)];
     },
     (d) => {
       setup.tyre = TYRE_ORDER[wrap(TYRE_ORDER.indexOf(setup.tyre), d, TYRE_ORDER.length)]!;
@@ -130,14 +140,14 @@ export function createPaddockScreen(app: AppApi): Screen {
     h(
       'div',
       { class: 'panel wide' },
-      h('div', { class: 'panel-head' }, h('h2', null, `ROUND ${round + 1} OF ${ROUNDS}`), standingsBtn),
+      h('div', { class: 'panel-head' }, h('h2', null, `ROUND ${round + 1} OF ${ROUNDS}`), h('span', { class: 'label' }, String(app.career()?.year ?? '')), standingsBtn),
       h(
         'div',
         { class: 'setup-grid' },
         h(
           'div',
           { class: 'car-card' },
-          h('div', { class: 'race-card' }, canvas, h('div', { class: 'race-name' }, event.gp), h('div', { class: 'race-info' }, `${event.venue}  ·  ${event.country}  ·  ${kmLabel(event)}`), circuitLinks(event)),
+          h('div', { class: 'race-card' }, canvas, h('div', { class: 'race-name' }, event.gp), h('div', { class: 'race-info' }, `${event.venue}  ·  ${event.country}  ·  ${kmLabel(event)}`), recordLines(app.records(), event), circuitLinks(event)),
           pills,
           advice,
           preview,

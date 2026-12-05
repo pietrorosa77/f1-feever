@@ -5,26 +5,31 @@ import { QualityGovernor } from '../core/governor';
 import { Haptics, type RumblePad } from '../core/haptics';
 import { Input, type Action } from '../core/input';
 import { THEME_SONG, loadSong } from '../core/musicData';
-import { loadSeason, loadSettings, saveSeason, saveSettings, type Settings } from '../core/storage';
+import { loadCareer, loadRecords, loadSettings, saveCareer, saveRecords, saveSettings, type Settings } from '../core/storage';
 import { TouchInput, touchLayout, touchWanted, type TapButton, type TouchLayout } from '../core/touch';
 import { CALENDAR, CIRCUITS, type Event } from '../game/calendar';
 import { buildCircuit } from '../game/circuit';
-import { newSeason, nextRound as seasonRound, recordRound, seasonOver, type Season } from '../game/championship';
+import { completeOffseason, newCareer, planOffseason, playerSeat, type Career, type Choice, type Plan, type Report, type Standings } from '../game/career';
+import { newSeason, nextRound as seasonRound, recordRound, seasonOver, standingsOf, type Season } from '../game/championship';
 import type { Setup } from '../game/data';
-import { GRID } from '../game/roster';
+import type { Race } from '../game/race';
+import { recordOf, submitLap, type RecordBook, type RecordKind } from '../game/records';
+import { GRID, TEAMS, applyRoster, resetRoster } from '../game/roster';
 import { DEFAULT_RACE, conditionsFor, createQualifying, createRace, roundSeed, type Conditions, type RaceSettings } from '../game/session';
 import { RaceView } from '../render/raceView';
 import type { TouchView } from '../render/touchHud';
 import { createCreditsScreen } from './credits';
 import { clear } from './dom';
 import { createGridScreen } from './grid';
+import { createOffseasonScreen, createFutureScreen } from './offseason';
 import { createPaddockScreen } from './paddock';
 import { createPauseScreen } from './pause';
+import { createRecordsScreen } from './records';
 import { createFinaleScreen, createResultsScreen, createStandingsScreen } from './results';
 import { createSettingsScreen } from './settings';
 import { createSetupScreen } from './setup';
 import { createHelpScreen, createTitleScreen } from './title';
-import type { AppApi, RoundInfo, Screen, SetupMode, SfxKind } from './types';
+import type { AppApi, CareerSummary, RecordNote, RoundInfo, Screen, SetupMode, SfxKind } from './types';
 
 type Mode = 'menu' | 'race' | 'results';
 
@@ -87,8 +92,13 @@ export class App implements AppApi {
   /** Which device the player drove with last: the controls on screen are named for it. */
   private device: 'keys' | 'pad' = 'keys';
 
-  /** The championship being played. */
+  /** The championship being played, and the career it is a season of. */
   private champion: Season | null = null;
+  private career_: Career | null = null;
+  /** The record book: kept between games. */
+  private book: RecordBook = loadRecords();
+  /** The winter after a season: how it ended, what it holds for the player, and (once decided) the news and the next season of the career. */
+  private winterState: { plan: Plan; standings: Standings; report: Report | null; next: Career | null } | null = null;
   private current: Current | null = null;
   private view: RaceView | null = null;
   private mode: Mode = 'menu';
@@ -424,8 +434,23 @@ export class App implements AppApi {
     return this.device === 'pad' ? PAD_LABELS : KEYBOARD_LABELS;
   }
 
-  savedSeason(): Season | null {
-    return loadSeason();
+  /** The career being played, or the one in the save slot: where it is, and who has won what in it. */
+  careerSummary(): CareerSummary | null {
+    const live = this.career_;
+    const saved = live ? null : loadCareer();
+    const career = live ?? saved?.career;
+    if (!career) return null;
+    const season = live ? this.champion : saved!.season;
+    const seat = playerSeat(career);
+    return { year: career.year, round: season?.rounds.length ?? 0, over: season ? seasonOver(season) : false, driver: seat.driver.name, team: TEAMS[seat.team]!.name, history: career.history };
+  }
+
+  career(): Career | null {
+    return this.career_;
+  }
+
+  records(): RecordBook {
+    return this.book;
   }
 
   season(): Season | null {
@@ -448,10 +473,15 @@ export class App implements AppApi {
     return { night: c.night || this.nightInAddress, weather, shower };
   }
 
+  /** Saves the career and the season in progress. */
+  private persist(): void {
+    if (this.career_ && this.champion) saveCareer({ career: this.career_, season: this.champion });
+  }
+
   setSeasonSetup(setup: Setup): void {
     if (!this.champion) return;
     this.champion.settings.setup = { ...setup };
-    saveSeason(this.champion);
+    this.persist();
   }
 
   /* --------------------------------------------------------------- screens */
@@ -497,6 +527,10 @@ export class App implements AppApi {
     if (this.champion) this.mount(createStandingsScreen(this), true);
   }
 
+  openRecords(page: 'records' | 'fame' = 'records'): void {
+    this.mount(createRecordsScreen(this, page), true);
+  }
+
   closeOverlay(): void {
     const top = this.screen;
     const below = this.stack.pop();
@@ -509,6 +543,8 @@ export class App implements AppApi {
   }
 
   openSetup(mode: SetupMode): void {
+    // A new career and a quick race are both of the grid of 2026: a career in progress has its own grid, and is not touched.
+    resetRoster();
     this.mode = 'menu';
     this.ensureAttract();
     this.backdrop(true);
@@ -519,7 +555,10 @@ export class App implements AppApi {
 
   toTitle(): void {
     this.disposeView();
+    resetRoster();
     this.champion = null;
+    this.career_ = null;
+    this.winterState = null;
     this.current = null;
     this.paused = false;
     this.mode = 'menu';
@@ -529,17 +568,28 @@ export class App implements AppApi {
     this.music('menu');
   }
 
+  /** Goes on with the career in the save slot: its grid, and the season where it was left. */
   continueSeason(): void {
-    const saved = loadSeason();
+    const saved = loadCareer();
     if (!saved) return;
-    this.champion = saved;
-    if (seasonOver(saved)) this.showFinale();
+    applyRoster(saved.career.teams);
+    this.career_ = saved.career;
+    this.champion = saved.season ?? newSeason({ ...DEFAULT_RACE, driver: saved.career.player }, randomSeed());
+    this.winterState = null;
+    this.persist();
+    if (seasonOver(this.champion)) this.showFinale();
     else this.goPaddock();
   }
 
+  /** A new career: the grid of 2026, and its first season (the career in the save slot, if any, is replaced). */
   startSeason(settings: RaceSettings): void {
+    resetRoster();
+    const career = newCareer(settings.driver, randomSeed());
+    applyRoster(career.teams);
+    this.career_ = career;
     this.champion = newSeason({ ...settings, setup: { ...settings.setup } }, randomSeed());
-    saveSeason(this.champion);
+    this.winterState = null;
+    this.persist();
     this.goPaddock();
   }
 
@@ -570,7 +620,11 @@ export class App implements AppApi {
   startQuickRace(settings: RaceSettings, circuit: number): void {
     const event = CIRCUITS[Math.min(Math.max(0, circuit), CIRCUITS.length - 1)]!;
     const seed = randomSeed();
+    // A single race is of the grid of 2026, whatever career is in the save slot.
+    resetRoster();
     this.champion = null;
+    this.career_ = null;
+    this.winterState = null;
     this.current = { event, settings: { ...settings, setup: { ...settings.setup } }, conditions: this.conditions(event, settings, seed), seed, round: null, circuit, grid: null };
     this.startRace();
   }
@@ -602,11 +656,13 @@ export class App implements AppApi {
       ? createQualifying(track, c.settings, c.conditions, c.seed, { assist: this.cfg.aids })
       : createRace(track, c.settings, c.conditions, c.seed, { assist: this.cfg.aids, grid: c.grid ?? undefined });
     this.night = c.conditions.night;
+    const kind: RecordKind = session ? 'quali' : 'race';
     this.view = new RaceView(race, {
       audio: this.audio,
       hud: true,
       keys: () => this.controlLabels(),
       venue: { name: c.event.venue, code: c.event.code },
+      record: recordOf(this.book, c.event.id, kind),
       rumble: (amount) => this.haptics.shake(0, amount),
       // Night is only how a race looks, so it can be switched in the middle of one.
       night: () => this.night,
@@ -665,11 +721,12 @@ export class App implements AppApi {
     if (!view || !c) return;
     const race = view.race;
     c.grid = race.gridFromSession();
+    const record = this.collectRecords(race, c, 'quali');
     this.mode = 'results';
     view.paused = true;
     this.raceEnded = false;
     this.backdrop(true);
-    this.mount(createGridScreen(this, { entries: race.qualifyingResults(), event: c.event, driver: c.settings.driver, length: race.sessionLength }));
+    this.mount(createGridScreen(this, { entries: race.qualifyingResults(), event: c.event, driver: c.settings.driver, length: race.sessionLength, record }));
     this.music('menu');
   }
 
@@ -678,6 +735,7 @@ export class App implements AppApi {
     const c = this.current;
     if (!view || !c) return;
     const results = view.race.results();
+    const record = this.collectRecords(view.race, c, 'race');
     this.mode = 'results';
     view.paused = true;
     this.raceEnded = false;
@@ -687,11 +745,39 @@ export class App implements AppApi {
       const order = results.map((r) => GRID[r.car]!.driver.code);
       const fastest = results.find((r) => r.fastestLap) ?? results[0]!;
       this.champion = recordRound(this.champion, { order, fastest: GRID[fastest.car]!.driver.code, weather: c.conditions.weather, night: c.conditions.night });
-      saveSeason(this.champion);
+      this.persist();
       season = this.champion;
     }
-    this.mount(createResultsScreen(this, { results, event: c.event, conditions: c.conditions, laps: view.race.laps, driver: c.settings.driver, season }));
+    this.mount(createResultsScreen(this, { results, event: c.event, conditions: c.conditions, laps: view.race.laps, driver: c.settings.driver, season, record }));
     this.music('menu');
+  }
+
+  /**
+   * Offers the fastest laps of a race (or of a session) to the record book, the player's and the computer drivers' alike, and says how
+   * the record of the circuit stands now: it was set just now, or it is older. A lap of a race with a single lap, which has the start in
+   * it, is not offered.
+   */
+  private collectRecords(race: Race, c: Current, kind: RecordKind): RecordNote | null {
+    const stands = (): RecordNote | null => {
+      const record = recordOf(this.book, c.event.id, kind);
+      return record ? { kind, record, broken: false } : null;
+    };
+    if (kind === 'race' && race.laps < 2) return stands();
+    const laps = race.cars
+      .map((car) => ({ car, time: kind === 'quali' ? (car.quali?.best ?? Infinity) : car.bestLap }))
+      .filter((l) => Number.isFinite(l.time))
+      .sort((a, b) => a.time - b.time);
+    const year = c.round !== null ? (this.career_?.year ?? null) : null;
+    let broken = false;
+    laps.forEach(({ car, time }, i) => {
+      const sub = submitLap(this.book, c.event.id, kind, { time, driver: car.entry.driver.name, team: car.entry.team.name, year, you: car.human });
+      this.book = sub.book;
+      // Only the quickest lap can take the record: the others are slower than it, whatever it was.
+      if (i === 0) broken = sub.broken;
+    });
+    if (broken) saveRecords(this.book);
+    const note = stands();
+    return note ? { ...note, broken } : null;
   }
 
   afterResults(): void {
@@ -700,6 +786,47 @@ export class App implements AppApi {
     this.disposeView();
     if (seasonOver(season)) this.showFinale();
     else this.goPaddock();
+  }
+
+  /* ---------------------------------------------------------------- winter */
+
+  winter(): { plan: Plan; report: Report | null } | null {
+    return this.winterState ? { plan: this.winterState.plan, report: this.winterState.report } : null;
+  }
+
+  /** The season is over: what the winter holds for the player is worked out, and he is asked about it if there is anything to ask. */
+  nextSeason(): void {
+    const career = this.career_;
+    const season = this.champion;
+    if (!career || !season || !seasonOver(season)) return;
+    const standings = standingsOf(season);
+    this.winterState = { plan: planOffseason(career, standings), standings, report: null, next: null };
+    if (this.winterState.plan.fate === 'continues') this.decideFuture(null);
+    else this.mount(createFutureScreen(this));
+  }
+
+  /** The winter is run: drivers retire, new ones come, the others move, and the cars are built. Its news is shown. */
+  decideFuture(choice: Choice | null): void {
+    const career = this.career_;
+    const w = this.winterState;
+    if (!career || !w) return;
+    const { career: next, report } = completeOffseason(career, w.standings, choice);
+    w.report = report;
+    w.next = next;
+    this.mount(createOffseasonScreen(this));
+  }
+
+  /** The new season of the career: its grid is the one the winter made, and the first round is next. */
+  startNewSeason(): void {
+    const w = this.winterState;
+    const season = this.champion;
+    if (!w?.next || !season) return;
+    this.career_ = w.next;
+    applyRoster(w.next.teams);
+    this.champion = newSeason({ ...season.settings, driver: w.next.player, setup: { ...season.settings.setup } }, randomSeed());
+    this.winterState = null;
+    this.persist();
+    this.goPaddock();
   }
 
   /* ---------------------------------------------------------------- pause */

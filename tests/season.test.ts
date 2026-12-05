@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { CALENDAR, CIRCUITS } from '../src/game/calendar';
-import { ROUNDS, decodeSeason, driverStandings, newSeason, nextRound, recordRound, seasonOver, teamStandings } from '../src/game/championship';
+import { ROUNDS, decodeSeason, driverStandings, newSeason, nextRound, recordRound, seasonOver, standingsOf, teamStandings } from '../src/game/championship';
+import { completeOffseason, newCareer } from '../src/game/career';
 import { POINTS_TABLE, SHOWER } from '../src/game/data';
-import { GRID, TEAMS, entryFor } from '../src/game/roster';
+import { GRID, TEAMS, applyRoster, entryFor, resetRoster } from '../src/game/roster';
 import { DEFAULT_RACE, cleanRace, conditionsFor, gridOrder } from '../src/game/session';
 
 const codes = GRID.map((e) => e.driver.code);
@@ -122,5 +123,50 @@ describe('a championship', () => {
     expect(decodeSeason({ ...season, rounds: [{ order: ['LEC'], fastest: 'LEC' }] })).toBeNull();
     expect(decodeSeason('save')).toBeNull();
     expect(decodeSeason(null)).toBeNull();
+  });
+});
+
+describe('a championship on the grid of a career', () => {
+  afterEach(() => resetRoster());
+
+  it('is scored for the drivers and the cars of that season, and what it leaves goes to the winter', () => {
+    const career = newCareer('LEC', 4);
+    applyRoster(career.teams);
+    let season = newSeason({ ...DEFAULT_RACE, driver: 'LEC' }, 4);
+    for (let i = 0; i < ROUNDS; i++) {
+      const live = GRID.map((e) => e.driver.code);
+      const first = live[(i * 5) % live.length]!;
+      season = recordRound(season, { order: [first, ...live.filter((c) => c !== first)], fastest: first, weather: 'dry', night: false });
+    }
+    expect(seasonOver(season)).toBe(true);
+    const standings = standingsOf(season);
+    expect(standings.drivers).toHaveLength(22);
+    expect(standings.teams).toHaveLength(11);
+    expect(standings.teams.reduce((sum, t) => sum + t.points, 0)).toBe(standings.drivers.reduce((sum, d) => sum + d.points, 0));
+    expect(standings.drivers.map((d) => d.points)).toEqual([...standings.drivers.map((d) => d.points)].sort((a, b) => b - a));
+
+    // The next season is raced by another grid: those who retired are not on it, and a result of last season is not one of this.
+    const { career: next } = completeOffseason(career, standings);
+    applyRoster(next.teams);
+    expect(GRID.some((e) => ['ALO', 'BOT', 'HAM', 'HUL', 'PER'].includes(e.driver.code))).toBe(false);
+    expect(() => recordRound(newSeason(DEFAULT_RACE, 5), season.rounds[0]!)).toThrow();
+    const live = GRID.map((e) => e.driver.code);
+    expect(() => recordRound(newSeason(DEFAULT_RACE, 5), { order: live, fastest: live[0]!, weather: 'dry', night: false })).not.toThrow();
+  });
+
+  it('is read back against the grid it was raced on, and a saved driver who is gone is replaced by the first of the grid', () => {
+    const career = newCareer('LEC', 4);
+    applyRoster(career.teams);
+    const before = new Set(GRID.map((e) => e.driver.code));
+    const season = recordRound(newSeason({ ...DEFAULT_RACE, driver: 'HAM' }, 4), roundOf('HAM'));
+    const saved = JSON.parse(JSON.stringify(season));
+    const { career: next } = completeOffseason(career, standingsOf(season));
+    applyRoster(next.teams);
+    const now = new Set(GRID.map((e) => e.driver.code));
+    expect(decodeSeason(saved)).toBeNull();
+    expect(decodeSeason(saved, before)).toEqual(season);
+    expect(cleanRace({ ...DEFAULT_RACE, driver: 'HAM' }, now).driver).toBe(GRID[0]!.driver.code);
+    expect(cleanRace({ ...DEFAULT_RACE, driver: 'HAM' }).driver).toBe(GRID[0]!.driver.code);
+    expect(cleanRace({ ...DEFAULT_RACE, driver: GRID[7]!.driver.code }, now).driver).toBe(GRID[7]!.driver.code);
   });
 });

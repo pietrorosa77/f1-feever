@@ -1,10 +1,16 @@
+import { decodeCareer, newCareer, type Career } from '../game/career';
 import { decodeSeason, type Season } from '../game/championship';
+import { decodeRecords, type RecordBook } from '../game/records';
+import { baseRoster } from '../game/roster';
 import { cleanRace, type RaceSettings } from '../game/session';
 import { DEFAULT_STEER_LEVEL, steerLevel, type SteerLevel, type TouchSetting } from './touch';
 
 const SETTINGS_KEY = 'f1-feever-settings';
 const SETUP_KEY = 'f1-feever-setup';
+/** The championship as it was saved before careers: still read, and made the first season of a career. */
 const SEASON_KEY = 'f1-feever-season';
+const CAREER_KEY = 'f1-feever-career';
+const RECORDS_KEY = 'f1-feever-records';
 
 export interface Settings {
   sound: boolean;
@@ -78,10 +84,29 @@ export function saveSetup(memory: SetupMemory): void {
   write(SETUP_KEY, memory);
 }
 
-export function loadSeason(): Season | null {
-  return decodeSeason(read(SEASON_KEY));
+/** The career in the save slot: the grid of its season and what has gone before, and the championship of the season in progress. */
+export interface Saved {
+  career: Career;
+  season: Season | null;
 }
 
-export function saveSeason(season: Season): void {
-  write(SEASON_KEY, season);
+export function loadCareer(): Saved | null {
+  const raw = read(CAREER_KEY) as { career?: unknown; season?: unknown } | null;
+  const career = raw ? decodeCareer(raw.career) : null;
+  if (career) return { career, season: decodeSeason(raw!.season, new Set(career.teams.flatMap((t) => t.drivers.map((d) => d.code)))) };
+  // A championship saved before there were careers was raced on the grid of 2026: it is the first season of one.
+  const legacy = decodeSeason(read(SEASON_KEY), new Set(baseRoster().flatMap((t) => t.drivers.map((d) => d.code))));
+  return legacy ? { career: newCareer(legacy.settings.driver, legacy.seed), season: legacy } : null;
+}
+
+export function saveCareer(saved: Saved): void {
+  write(CAREER_KEY, saved);
+}
+
+export function loadRecords(): RecordBook {
+  return decodeRecords(read(RECORDS_KEY));
+}
+
+export function saveRecords(book: RecordBook): void {
+  write(RECORDS_KEY, book);
 }

@@ -67,14 +67,14 @@ const SPRITE_PAD = 8;
 
 /** Who a car belongs to, for painting it: the team's colours, the driver's helmet and number. */
 export interface CarLook {
-  /** A key for the sprite: the driver's code. */
+  /** A key for the sprite: the driver, in the team he drives for (in a career a driver changes team, and a code can pass to another driver). */
   key: string;
   number: number;
   livery: Livery;
   helmet: string;
 }
 
-export const lookOf = (team: Team, driver: Driver): CarLook => ({ key: driver.code, number: driver.number, livery: team.livery, helmet: driver.helmet });
+export const lookOf = (team: Team, driver: Driver): CarLook => ({ key: `${driver.code}|${team.id}|${driver.number}|${driver.helmet}`, number: driver.number, livery: team.livery, helmet: driver.helmet });
 
 /** The outline from the tail (t = 0) to the nose (t = 1) as [t, half width as a fraction of the car's half width]. */
 const PROFILE: [number, number][] = [[0, 0.28], [0.08, 0.4], [0.2, 0.48], [0.36, 0.6], [0.5, 0.58], [0.62, 0.42], [0.75, 0.3], [0.9, 0.22], [1, 0.16]];

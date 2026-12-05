@@ -137,8 +137,8 @@ describe('oil and the pieces of cars on the road', () => {
       drive(race);
       if (car.spin > 0) spinning++;
     });
-    expect(spins.filter((s) => s.car === car.index)).toHaveLength(1);
-    expect(spins[0]!.cause).toBe('oil');
+    // (Other cars crashing in the start pack drop debris of their own: it is the oil that must not catch the car twice.)
+    expect(spins.filter((s) => s.car === car.index && s.cause === 'oil')).toHaveLength(1);
     expect(spinning).toBeGreaterThan(40);
     // The oil is still there, and the car has been through it, but it is let go for a while.
     expect(race.hazards.list.some((h) => h.kind === 'oil')).toBe(true);

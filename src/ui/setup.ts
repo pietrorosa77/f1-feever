@@ -14,13 +14,14 @@ import {
   WING_LEVELS,
 } from '../game/data';
 import { ROUNDS } from '../game/championship';
-import { TEAMS, teamOf, type Team } from '../game/roster';
+import { RETIRE_AGE, TEAMS, teamOf, type Team } from '../game/roster';
 import { TIME_CHOICES, WEATHER_CHOICES, QUALIFYING_CHOICES, type RaceSettings } from '../game/session';
 import { drawTrackPreview } from '../render/preview';
 import { carPreviewUrl, helmetUrl, lookOf } from '../render/sprites';
 import { append, clear, h } from './dom';
 import { Menu } from './menu';
 import { circuitLinks } from './links';
+import { recordLines } from './records';
 import { selector, type Selector } from './selector';
 import type { AppApi, Screen, SetupMode } from './types';
 
@@ -29,8 +30,8 @@ const wrap = (v: number, dir: number, n: number): number => (((v + dir) % n) + n
 /** A rating of 3 to 5 as the share of a bar: the arcade ratings of the cars run from a little under half to full. */
 const barOf = (rating: number): number => Math.round(((rating - 2) / 3) * 100);
 
-const TITLE: Record<SetupMode, string> = { season: 'NEW CHAMPIONSHIP', race: 'QUICK RACE' };
-const START: Record<SetupMode, string> = { season: 'START CHAMPIONSHIP', race: 'START RACE' };
+const TITLE: Record<SetupMode, string> = { season: 'NEW CAREER', race: 'QUICK RACE' };
+const START: Record<SetupMode, string> = { season: 'START CAREER', race: 'START RACE' };
 
 const TIME_TEXT = {
   auto: ['AUTO', 'as the real race: the night races run under the lights'],
@@ -40,7 +41,7 @@ const TIME_TEXT = {
 const WEATHER_TEXT = {
   auto: ['AUTO', 'the usual weather of each circuit: some races are wet, and a dry one may get a shower'],
   dry: ['DRY', 'a dry road at every race, and no rain'],
-  rain: ['RAIN', 'a wet road: slicks slide and spin, only wet tyres grip'],
+  rain: ['RAIN', 'a wet road: only wet tyres grip, a slick is a third slower and spins'],
 } as const;
 const QUALI_TEXT = {
   full: ['FULL SESSION', 'five minutes to set a lap: the grid is made from the times'],
@@ -67,13 +68,17 @@ export function createSetupScreen(app: AppApi, startMode: SetupMode): Screen {
   const trackName = h('div', { class: 'race-name' });
   const trackInfo = h('div', { class: 'race-info' });
   const trackLinks = h('div', { class: 'race-links-holder' });
-  const trackCard = h('div', { class: 'race-card' }, trackCanvas, trackName, trackInfo, trackLinks);
+  const trackRecords = h('div', { class: 'race-records-holder' });
+  const trackCard = h('div', { class: 'race-card' }, trackCanvas, trackName, trackInfo, trackRecords, trackLinks);
   const seasonNote = h('p', { class: 'setup-tip' });
-  const saved = app.savedSeason();
-  seasonNote.textContent = `${ROUNDS} Grands Prix, from Melbourne to Abu Dhabi: points for the first ten, a drivers' and a constructors' title.${saved ? ' Starting one replaces the championship you have saved.' : ''}`;
+  const saved = app.careerSummary();
+  seasonNote.textContent = `${ROUNDS} Grands Prix a season, from Melbourne to Abu Dhabi, with a drivers' and a constructors' title, and then another season: drivers retire after the season in which they are ${RETIRE_AGE} and new ones come up, contracts end and drivers change team, and the teams build new cars.${saved ? ' Starting a career replaces the one you have saved.' : ''}`;
 
   const bar = (label: string, value: number): HTMLElement =>
     h('div', { class: 'stat' }, h('span', null, label), h('div', { class: 'bar' }, h('i', { style: `width:${value}%` })));
+
+  const driverLine = (d: { number: number; country: string; age: number }): string =>
+    `#${d.number}  ·  ${d.country}  ·  age ${d.age}${mode === 'season' && d.age >= RETIRE_AGE ? '  ·  retires after season 1' : ''}`;
 
   const refreshCar = (): void => {
     const t = team();
@@ -87,7 +92,7 @@ export function createSetupScreen(app: AppApi, startMode: SetupMode): Screen {
     clear(driverCard);
     append(driverCard, [
       h('img', { src: helmetUrl(t, d, 96), alt: '' }),
-      h('div', null, h('b', null, d.name), h('small', null, `#${d.number}  ·  ${d.country}`)),
+      h('div', null, h('b', null, d.name), h('small', null, driverLine(d))),
     ]);
   };
 
@@ -96,6 +101,8 @@ export function createSetupScreen(app: AppApi, startMode: SetupMode): Screen {
     drawTrackPreview(trackCanvas, buildCircuit(event));
     trackName.textContent = event.venue;
     trackInfo.textContent = `${event.gp}  ·  ${kmLabel(event)}`;
+    clear(trackRecords);
+    trackRecords.append(recordLines(app.records(), event));
     clear(trackLinks);
     trackLinks.append(circuitLinks(event));
   };
@@ -116,7 +123,7 @@ export function createSetupScreen(app: AppApi, startMode: SetupMode): Screen {
     'DRIVER',
     () => {
       const d = team().drivers[driverIx()]!;
-      return [h('strong', null, d.name), h('small', null, `#${d.number}  ·  ${d.country}`)];
+      return [h('strong', null, d.name), h('small', null, driverLine(d))];
     },
     (d) => {
       race.driver = team().drivers[wrap(driverIx(), d, 2)]!.code;
@@ -240,7 +247,7 @@ export function createSetupScreen(app: AppApi, startMode: SetupMode): Screen {
 
   const modeSel: Selector = selector(
     'MODE',
-    () => [h('strong', null, mode === 'season' ? 'CHAMPIONSHIP' : 'QUICK RACE'), h('small', null, mode === 'season' ? `${ROUNDS} Grands Prix, saved after each one` : 'one race on a circuit you pick')],
+    () => [h('strong', null, mode === 'season' ? 'CAREER' : 'QUICK RACE'), h('small', null, mode === 'season' ? `${ROUNDS} Grands Prix a season, season after season, saved after each race` : 'one race on a circuit you pick')],
     () => {
       mode = mode === 'season' ? 'race' : 'season';
       refreshAll();

@@ -5,8 +5,9 @@ import { GRID } from '../game/roster';
 import { formatLap } from '../render/hud';
 import { h } from './dom';
 import { Menu } from './menu';
+import { holderText } from './records';
 import { place } from './results';
-import type { AppApi, Screen } from './types';
+import type { AppApi, RecordNote, Screen } from './types';
 
 /** What the grid screen shows: how the qualifying session ended. */
 export interface GridData {
@@ -16,6 +17,8 @@ export interface GridData {
   driver: string;
   /** The length of the session, in seconds. */
   length: number;
+  /** The record of the lap of a session on this circuit, after this one. */
+  record: RecordNote | null;
 }
 
 const chip = (color: string): HTMLElement => h('span', { class: 'chip-color', style: `background:${color}` });
@@ -54,6 +57,8 @@ export function createGridScreen(app: AppApi, data: GridData): Screen {
   menu.add({ el: quit, onActivate: () => (app.sfx('back'), app.toTitle()) });
 
   const notes: HTMLElement[] = [];
+  const rec = data.record;
+  if (rec?.broken) notes.push(h('p', { class: 'note earned' }, rec.record.you ? '★ NEW TRACK RECORD' : '★ NEW TRACK RECORD  (SET BY A COMPUTER DRIVER)', h('small', null, `${formatLap(rec.record.time)}  ·  ${holderText(rec.record)}`)));
   if (mine.position === 1) notes.push(h('p', { class: 'note earned' }, '★ POLE POSITION', h('small', null, formatLap(mine.best))));
   else if (!Number.isFinite(mine.best)) notes.push(h('p', { class: 'note' }, 'NO TIME SET', h('small', null, 'you start from the back of the grid')));
 
@@ -65,6 +70,7 @@ export function createGridScreen(app: AppApi, data: GridData): Screen {
     line('Your lap', Number.isFinite(mine.best) ? formatLap(mine.best) : 'NO TIME'),
     line('Laps run', String(mine.laps)),
     line('Pole', `${GRID[pole.car]!.driver.code}  ${Number.isFinite(pole.best) ? formatLap(pole.best) : ''}`),
+    rec ? line('Pole record', `${formatLap(rec.record.time)}  ${rec.record.you ? '(yours)' : ''}`.trim(), rec.record.you ? 'total' : '') : null,
     line('Session', `${Math.round(data.length / 60)} min`),
     ...notes,
     h('div', { class: 'actions' }, start, quit),

@@ -61,6 +61,8 @@ export interface HudState {
   touch?: HudTouch;
   /** The name and code of the circuit, for the little label at the top. */
   venue: { name: string; code: string };
+  /** The record of the circuit to beat (the lap of a race, or of a session), or null when there is none. */
+  record: { time: number; driver: string; you: boolean } | null;
   night: boolean;
   time: number;
 }
@@ -159,6 +161,7 @@ export function drawHud(ctx: CanvasRenderingContext2D, W: number, H: number, s: 
   ctx.save();
 
   if (!session) drawPosition(ctx, k, s);
+  drawRecord(ctx, k, s);
   const pw = 206 * k;
   const ph = 150 * k;
   const x = W - pw - 16 * k;
@@ -213,6 +216,23 @@ function drawPosition(ctx: CanvasRenderingContext2D, k: number, s: HudState): vo
   const lapNow = race.phase === 'countdown' ? 0 : race.time - focus.lapStart;
   text(ctx, formatLap(focus.lap < 0 || focus.finished ? 0 : lapNow), cx, y + 62 * k, 16 * k, '#9fe3ff', 'center');
   text(ctx, `BEST ${formatLap(focus.bestLap)}`, cx, y + 86 * k, 11 * k, 'rgba(255,255,255,0.6)', 'center');
+}
+
+/** The record of the circuit, in a slim pill under the position: the lap to beat, and who set it (in gold when it is the player's). */
+function drawRecord(ctx: CanvasRenderingContext2D, k: number, s: HudState): void {
+  const r = s.record;
+  if (!r) return;
+  const x = 16 * k;
+  const y = 16 * k + 104 * k + 6 * k;
+  const w = 244 * k;
+  const h = 22 * k;
+  panel(ctx, x, y, w, h, h / 2, 0.5);
+  const parts = r.driver.split(' ');
+  const who = parts.length < 2 ? r.driver : `${parts[0]![0]}. ${parts.slice(1).join(' ')}`;
+  text(ctx, s.race.kind === 'qualifying' ? 'POLE REC' : 'REC', x + 12 * k, y + 15.5 * k, 10.5 * k, 'rgba(255,255,255,0.6)', 'left', '900');
+  const tag = s.race.kind === 'qualifying' ? 62 * k : 34 * k;
+  text(ctx, formatLap(r.time), x + 12 * k + tag, y + 15.5 * k, 12.5 * k, r.you ? '#ffd23f' : '#ffffff', 'left', '900', false);
+  text(ctx, who, x + w - 12 * k, y + 15.5 * k, 10.5 * k, r.you ? '#ffd23f' : 'rgba(255,255,255,0.7)', 'right', '700', false);
 }
 
 /** The sky and the light of the race, and the lap limiter when the car is in the pit lane. */

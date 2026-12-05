@@ -38,13 +38,37 @@ describe('driving by hand', () => {
     });
   }
 
-  it('slows a car on slick tyres in the rain', () => {
-    const time = (weather: 'dry' | 'rain'): number => {
-      const race = makeRace('MNZ', { weather });
-      run(race, 240, () => drive(race, 0.78));
+  it('makes the wrong tyres a disaster: a slick in the rain is far slower than a wet, and a wet on a dry road than a slick', () => {
+    // On a clear road, over two laps: it is the tyres that are measured, not the traffic of the start.
+    const time = (weather: 'dry' | 'rain', tyre: 'soft' | 'medium' | 'hard' | 'wet'): number => {
+      const race = makeRace('MNZ', { weather, laps: 2, setup: { ...DEFAULT_RACE.setup, tyre } });
+      alone(race);
+      run(race, 300, () => drive(race, 0.78));
       return race.humans[0]!.car.finishTime;
     };
-    expect(time('rain')).toBeGreaterThan(time('dry') * 1.03);
+    const dry = time('dry', 'medium');
+    const rain = { wet: time('rain', 'wet'), soft: time('rain', 'soft'), hard: time('rain', 'hard') };
+    // The right tyres in the rain cost a few per cent; the wrong ones a third more or worse, whichever the compound.
+    expect(rain.wet).toBeLessThan(dry * 1.12);
+    expect(rain.soft).toBeGreaterThan(rain.wet * 1.3);
+    expect(rain.hard).toBeGreaterThan(rain.wet * 1.3);
+    // And the other way: wets on a dry road are well off the pace.
+    expect(time('dry', 'wet')).toBeGreaterThan(dry * 1.06);
+  });
+
+  it('makes the dry compounds count: the soft is the quickest, the hard the slowest, over the same distance', () => {
+    const time = (tyre: 'soft' | 'medium' | 'hard'): number => {
+      const race = makeRace('MCO', { laps: 2, setup: { ...DEFAULT_RACE.setup, tyre } });
+      alone(race);
+      race.humans[0]!.car.autopilot = true;
+      run(race, 300);
+      return race.humans[0]!.car.bestLap;
+    };
+    const soft = time('soft');
+    const medium = time('medium');
+    const hard = time('hard');
+    expect(soft).toBeLessThan(medium * 0.998);
+    expect(hard).toBeGreaterThan(medium * 1.008);
   });
 
   it('gives wet tyres the grip in the rain that slicks lack, and takes it away on a dry road', () => {

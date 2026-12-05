@@ -35,14 +35,20 @@ export const TIME_CHOICES = ['auto', 'day', 'night'] as const;
 export const WEATHER_CHOICES = ['auto', 'dry', 'rain'] as const;
 export const QUALIFYING_CHOICES = ['full', 'skip'] as const;
 
-/** A race settings value read from something saved (or typed), made safe: each field that is not one of the choices is the usual one. */
-export function cleanRace(value: unknown): RaceSettings {
+/**
+ * A race settings value read from something saved (or typed), made safe: each field that is not one of the choices is the usual one.
+ * `codes` are the drivers the setting may name (the grid of now, when it is not said); a driver who is not among them is the first of
+ * the grid, so a saved setting can never name a driver who has retired.
+ */
+export function cleanRace(value: unknown, codes?: ReadonlySet<string>): RaceSettings {
   const v = (value ?? {}) as Partial<RaceSettings>;
   const setup = (value as { setup?: Partial<Setup> } | undefined)?.setup;
   const level = (n: unknown): number => (n === 0 || n === 1 || n === 2 ? n : 1);
   const tyre = setup?.tyre;
+  const known = (code: unknown): code is string => typeof code === 'string' && (codes ? codes.has(code) : GRID.some((e) => e.driver.code === code));
+  const usual = codes ? ([...codes][0] ?? DEFAULT_RACE.driver) : GRID.some((e) => e.driver.code === DEFAULT_RACE.driver) ? DEFAULT_RACE.driver : GRID[0]!.driver.code;
   return {
-    driver: typeof v.driver === 'string' && GRID.some((e) => e.driver.code === v.driver) ? v.driver : DEFAULT_RACE.driver,
+    driver: known(v.driver) ? v.driver : usual,
     setup: { tyre: tyre === 'soft' || tyre === 'medium' || tyre === 'hard' || tyre === 'wet' ? tyre : 'medium', wing: level(setup?.wing), spring: level(setup?.spring) },
     laps: typeof v.laps === 'number' && (LAP_CHOICES as readonly number[]).includes(v.laps) ? v.laps : DEFAULT_RACE.laps,
     difficulty: v.difficulty !== undefined && DIFFICULTY_ORDER.includes(v.difficulty) ? v.difficulty : DEFAULT_RACE.difficulty,

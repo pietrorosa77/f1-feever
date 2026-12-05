@@ -1,10 +1,11 @@
 import type { Action } from '../core/input';
-import { driverStandings, nextRound, seasonOver, teamStandings, type Season } from '../game/championship';
+import { ROUNDS, driverStandings, nextRound, seasonOver, teamStandings, type Season } from '../game/championship';
 import { pointsFor } from '../game/data';
-import { GRID, entryFor, teamOf } from '../game/roster';
+import { FIRST_YEAR, GRID, RETIRE_AGE, entryFor, teamOf } from '../game/roster';
 import { formatLap, formatTime } from '../render/hud';
 import { h } from './dom';
 import { Menu } from './menu';
+import { holderText } from './records';
 import { selector, type Selector } from './selector';
 import { driversTable, teamsTable, type TableKind } from './tables';
 import type { AppApi, ResultsData, Screen } from './types';
@@ -41,7 +42,7 @@ function standingsBlock(season: Season, mine: string, showGain: boolean, onMove:
 }
 
 export function createResultsScreen(app: AppApi, data: ResultsData): Screen {
-  const { results, laps, season, event, conditions } = data;
+  const { results, laps, season, event, conditions, record } = data;
   const menu = new Menu((k) => app.sfx(k));
   const winnerTime = results.find((r) => r.finished)?.time ?? 0;
   const mine = results.find((r) => GRID[r.car]!.driver.code === data.driver)!;
@@ -106,6 +107,9 @@ export function createResultsScreen(app: AppApi, data: ResultsData): Screen {
   if (mine.position === 1) notes.push(h('p', { class: 'note earned' }, '★ WINNER', h('small', null, `${event.gp}`)));
   else if (mine.position <= 3) notes.push(h('p', { class: 'note earned' }, '★ PODIUM', h('small', null, 'a place on the rostrum')));
   if (mine.fastestLap && laps > 1) notes.push(h('p', { class: 'note earned' }, '★ FASTEST LAP', h('small', null, formatLap(mine.bestLap))));
+  if (record?.broken) {
+    notes.push(h('p', { class: 'note earned' }, record.record.you ? '★ NEW TRACK RECORD' : '★ NEW TRACK RECORD  (A COMPUTER DRIVER)', h('small', null, `${formatLap(record.record.time)}  ·  ${holderText(record.record)}`)));
+  }
 
   const payout = h(
     'div',
@@ -114,6 +118,7 @@ export function createResultsScreen(app: AppApi, data: ResultsData): Screen {
     h('div', { class: 'big-label' }, 'YOUR RESULT'),
     line('Started', place(mine.grid)),
     line('Best lap', formatLap(mine.bestLap)),
+    record ? line('Track record', `${formatLap(record.record.time)}${record.record.you ? '  (yours)' : ''}`, record.record.you ? 'total' : '') : null,
     line('Pit stops', String(mine.stops)),
     mine.penalty > 0 ? line('Penalty', `+${mine.penalty} s  (no pit stop)`, 'bad') : null,
     line('Chassis', `${Math.round(mine.health * 100)}%`),
@@ -168,7 +173,7 @@ export function createStandingsScreen(app: AppApi): Screen {
     h(
       'div',
       { class: 'panel wide' },
-      h('div', { class: 'panel-head' }, h('h2', null, 'STANDINGS'), h('span', { class: 'label' }, `after ${round} of 23 Grands Prix`)),
+      h('div', { class: 'panel-head' }, h('h2', null, 'STANDINGS'), h('span', { class: 'label' }, `${app.career()?.year ?? FIRST_YEAR}  ·  after ${round} of ${ROUNDS} Grands Prix`)),
       block.el,
       h('div', { class: 'actions' }, back),
     ),
@@ -185,22 +190,33 @@ export function createStandingsScreen(app: AppApi): Screen {
   };
 }
 
-/** The end of the season: who took the titles. */
+/** The end of the season: who took the titles, the drivers' and the constructors', and what the winter will bring. */
 export function createFinaleScreen(app: AppApi): Screen {
   const season = app.season()!;
+  const year = app.career()?.year ?? FIRST_YEAR;
   const menu = new Menu((k) => app.sfx(k));
   const drivers = driverStandings(season);
   const teams = teamStandings(season);
   const champion = entryFor(drivers[0]!.code);
+  const builder = teams[0]!.team;
   const mine = entryFor(season.settings.driver);
   const won = champion.driver.code === mine.driver.code;
-  const teamWon = teams[0]!.team.id === teamOf(mine.driver.code).id;
+  const teamWon = builder.id === teamOf(mine.driver.code).id;
   const place1 = drivers.findIndex((d) => d.code === mine.driver.code) + 1;
 
-  const again = h('button', { class: 'btn big primary', type: 'button' }, 'NEW CHAMPIONSHIP');
+  const next = h('button', { class: 'btn big primary', type: 'button' }, `NEXT SEASON  ·  ${year + 1}`);
+  const fame = h('button', { class: 'btn', type: 'button' }, 'HALL OF FAME');
   const quit = h('button', { class: 'btn', type: 'button' }, 'MAIN MENU');
-  menu.add({ el: again, onActivate: () => (app.sfx('select'), app.openSetup('season')) });
+  menu.add({ el: next, onActivate: () => (app.sfx('select'), app.nextSeason()) });
+  menu.add({ el: fame, onActivate: () => (app.sfx('select'), app.openRecords('fame')) });
   menu.add({ el: quit, onActivate: () => (app.sfx('back'), app.toTitle()) });
+
+  // What the winter will ask of the player, so that he is not surprised by it.
+  const ahead: string[] = [];
+  if (mine.driver.age >= RETIRE_AGE) ahead.push(`${mine.driver.name} is ${mine.driver.age} and retires after this season: you will pick the driver who takes his seat.`);
+  else if (mine.driver.until <= year) ahead.push(`${mine.driver.name}'s contract is over: teams will make you offers.`);
+  const trophy = (title: string, who: string, sub: string, color: string): HTMLElement =>
+    h('div', { class: 'trophy-card' }, h('div', { class: 'trophy gold' }, '🏆'), h('small', null, title), h('b', { style: `color:${color}` }, who), h('small', null, sub));
 
   const el = h(
     'div',
@@ -208,17 +224,23 @@ export function createFinaleScreen(app: AppApi): Screen {
     h(
       'div',
       { class: 'panel full' },
-      h('div', { class: 'garage-head' }, h('h2', null, 'SEASON COMPLETE'), h('div', { class: 'head-right' }, h('span', { class: 'label' }, '2026  ·  23 GRANDS PRIX'))),
+      h('div', { class: 'garage-head' }, h('h2', null, 'SEASON COMPLETE'), h('div', { class: 'head-right' }, h('span', { class: 'label' }, `${year}  ·  ${ROUNDS} GRANDS PRIX`))),
       h(
         'div',
         { class: 'finale-body' },
         h(
           'div',
           { class: 'champion' },
-          h('div', { class: 'trophy gold' }, '🏆'),
+          h(
+            'div',
+            { class: 'trophies' },
+            trophy("DRIVERS' CHAMPION", champion.driver.name, `${champion.team.name}  ·  ${drivers[0]!.points} pts`, champion.team.livery.primary === '#2a4fb0' ? '#9db8ff' : champion.team.livery.primary),
+            trophy("CONSTRUCTORS' CHAMPION", builder.name, `${builder.chassis}  ·  ${teams[0]!.points} pts`, builder.livery.primary === '#2a4fb0' ? '#9db8ff' : builder.livery.primary),
+          ),
           h('h2', null, won ? 'YOU ARE THE WORLD CHAMPION!' : `${champion.driver.name.toUpperCase()} IS THE WORLD CHAMPION`),
           h('p', { class: 'note' }, won ? `${mine.driver.name} wins the drivers' title for ${mine.team.name}.` : `You finished ${place(place1)} in the drivers' championship with ${mine.team.name}.`),
-          h('p', { class: 'note' }, teamWon ? `${teams[0]!.team.name} take the constructors' title too.` : `${teams[0]!.team.name} are the constructors' champions.`),
+          h('p', { class: 'note' }, teamWon ? `${builder.name} take the constructors' title too.` : `${builder.name} are the constructors' champions.`),
+          ...ahead.map((t) => h('p', { class: 'note earned' }, t)),
         ),
         h(
           'div',
@@ -227,7 +249,7 @@ export function createFinaleScreen(app: AppApi): Screen {
           h('div', { class: 'table-wrap' }, h('h3', { class: 'section' }, "CONSTRUCTORS' CHAMPIONSHIP"), h('div', { class: 'table-scroll' }, teamsTable(season, mine.driver.code))),
         ),
       ),
-      h('div', { class: 'actions footer-actions' }, again, quit),
+      h('div', { class: 'actions footer-actions' }, next, fame, quit),
     ),
   );
   return {

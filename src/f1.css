@@ -68,6 +68,12 @@
   }
 }
 
+/* The winter screens decide on these bars (what a driver is and may become, what a car is): they stay in short windows. */
+.setup.future .car-card .stats,
+.setup.future .car-card .blurb {
+  display: block;
+}
+
 /* The forecast of a Grand Prix: what the road and the light will be like. */
 .forecast {
   display: flex;
@@ -179,6 +185,195 @@
 
 @media (max-width: 1000px) {
   .finale-tables {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* A note under a result can have a second line. */
+.note small {
+  display: block;
+}
+
+/* The records of a circuit, under it in the menus: the lap of a race and the lap of a session, and who set them. */
+.records {
+  margin-top: 8px;
+  display: grid;
+  gap: 3px;
+}
+
+.rec-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.rec-tag {
+  flex: none;
+  width: 106px;
+  color: var(--dim);
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+
+.rec-line b {
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+
+.rec-line small {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dim);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.rec-line.mine b,
+.rec-line.mine small {
+  color: var(--accent2);
+}
+
+/* The record book and the hall of fame. */
+.records-screen .panel.wide {
+  max-width: 980px;
+}
+
+.records-tbl .lap {
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+
+.records-tbl .code {
+  font-size: 11px;
+}
+
+.records-tbl .mine {
+  color: var(--accent2);
+}
+
+.records-screen .table-wrap {
+  max-height: calc(100vh - 260px);
+}
+
+.fame-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 28px;
+  margin-bottom: 10px;
+}
+
+/* The tyre that suits the weather, marked in the choice of tyres. */
+.star {
+  color: var(--accent2);
+  font-size: 12px;
+  font-weight: 900;
+}
+
+/* The two titles of a season, side by side. */
+.trophies {
+  display: flex;
+  justify-content: center;
+  gap: 36px;
+  margin-bottom: 6px;
+}
+
+.trophy-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 190px;
+}
+
+.trophy-card .trophy {
+  font-size: 54px;
+}
+
+.trophy-card small {
+  color: var(--dim);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+}
+
+.trophy-card b {
+  font-size: 20px;
+  font-style: italic;
+  font-weight: 900;
+}
+
+@media (max-height: 820px) {
+  .trophy-card .trophy {
+    font-size: 34px;
+  }
+
+  .trophy-card b {
+    font-size: 17px;
+  }
+}
+
+/* The news of the winter: who retires, who comes, who moves, and the cars. */
+.news-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 22px;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  max-height: calc(100vh - 290px);
+}
+
+.news-list {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 14px;
+  padding: 0;
+  list-style: none;
+}
+
+.news-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.22);
+  border: 1px solid var(--line);
+  font-size: 14px;
+}
+
+.news-list li.me {
+  border-color: var(--accent2);
+  background: rgba(255, 210, 63, 0.12);
+}
+
+.news-list li.dim {
+  color: var(--dim);
+  font-weight: 700;
+}
+
+.news-list small {
+  color: var(--dim);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.news-list .up {
+  color: #7dff9a;
+  font-weight: 900;
+}
+
+.news-list .down {
+  color: #ff8f7a;
+  font-weight: 900;
+}
+
+@media (max-width: 1000px) {
+  .news-grid {
     grid-template-columns: 1fr;
   }
 }

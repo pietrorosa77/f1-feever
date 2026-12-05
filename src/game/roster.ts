@@ -10,11 +10,17 @@ export interface Driver {
   surname: string;
   number: number;
   country: string;
-  /** The end of the driver's page on formula1.com. */
+  /** The end of the driver's page on formula1.com (the drivers of a career, who are not real, have none). */
   slug: string;
   helmet: string;
   /** How well the computer drives this car, from 0 (a tourist) to 1 (a champion): a rating of the game, not a verdict. */
   skill: number;
+  /** The age in the season being played. A driver retires after the season in which he is `RETIRE_AGE` or more. */
+  age: number;
+  /** The skill a young driver grows into (an older one has nothing left to grow into: it is his skill). */
+  potential: number;
+  /** The last season of the contract: the driver has his seat until then. */
+  until: number;
 }
 
 export interface Livery {
@@ -35,25 +41,34 @@ export interface Team {
   engine: string;
   base: string;
   livery: Livery;
-  /** Top speed, acceleration, grip and toughness as a rating from 3 to 5 (arcade balance, not measured data). */
-  ratings: readonly [number, number, number, number];
-  drivers: readonly [Driver, Driver];
+  /** Top speed, acceleration, grip and toughness as a rating from 3 to 5 (arcade balance, not measured data; a career moves them). */
+  ratings: [number, number, number, number];
+  drivers: [Driver, Driver];
 }
 
 export const SNAPSHOT = '4 December 2026';
+/** The season of the grid above, and the age at the end of which a driver retires. */
+export const FIRST_YEAR = 2026;
+export const RETIRE_AGE = 35;
 
-const d = (code: string, name: string, number: number, country: string, slug: string, helmet: string, skill: number): Driver => ({
-  code,
-  name,
-  surname: name.slice(name.indexOf(' ') + 1),
-  number,
-  country,
-  slug,
-  helmet,
-  skill,
-});
+/** The age in the 2026 season and the last season of the contract of each driver of the grid (the contracts are the game's own). */
+const BIO: Record<string, readonly [age: number, until: number]> = {
+  LEC: [29, 2029], HAM: [41, 2027], RUS: [28, 2026], ANT: [20, 2029], NOR: [27, 2027], PIA: [25, 2028],
+  VER: [29, 2028], HAD: [22, 2027], LAW: [24, 2026], LIN: [19, 2028], GAS: [30, 2027], COL: [23, 2026],
+  BEA: [21, 2026], CAM: [21, 2027], HUL: [39, 2027], BOR: [22, 2028], ALB: [30, 2026], SAI: [32, 2026],
+  ALO: [45, 2027], STR: [28, 2027], PER: [36, 2027], BOT: [37, 2027],
+};
 
-export const TEAMS: readonly Team[] = [
+/** What a driver of this age and skill can grow into: a young one gets a little better every year up to 26. */
+export const potentialOf = (skill: number, age: number): number => Math.min(1, skill + Math.max(0, 26 - age) * 0.008);
+
+const d = (code: string, name: string, number: number, country: string, slug: string, helmet: string, skill: number): Driver => {
+  const [age, until] = BIO[code]!;
+  return { code, name, surname: name.slice(name.indexOf(' ') + 1), number, country, slug, helmet, skill, age, potential: potentialOf(skill, age), until };
+};
+
+/** The teams of the 2026 grid, as they were at the start. */
+const BASE_TEAMS: readonly Team[] = [
   {
     id: 'ferrari', name: 'Ferrari', chassis: 'SF-26', engine: 'Ferrari', base: 'Maranello, Italy',
     livery: { primary: '#ee1c25', secondary: '#f4f1ea', accent: '#fff200', dark: '#4d0a10' }, ratings: [4, 5, 4, 3],
@@ -111,6 +126,9 @@ export const TEAMS: readonly Team[] = [
   },
 ];
 
+/** Fresh objects every time, so that what a career does to the teams never touches the originals. */
+const baseTeams = (): Team[] => BASE_TEAMS.map((t) => ({ ...t, livery: { ...t.livery }, ratings: [...t.ratings], drivers: [{ ...t.drivers[0] }, { ...t.drivers[1] }] }));
+
 export interface Entry {
   team: Team;
   driver: Driver;
@@ -118,7 +136,51 @@ export interface Entry {
   slot: number;
 }
 
-export const GRID: readonly Entry[] = TEAMS.flatMap((team, t) => team.drivers.map((driver, k) => ({ team, driver, slot: t * 2 + k })));
+/**
+ * The grid being raced: the 2026 grid, or the drivers and cars of the season of a career (see `applyRoster`). These two lists are
+ * the same ones for the whole life of the page: what is in them changes, so that everything that reads them reads the grid of now.
+ */
+const teams: Team[] = baseTeams();
+const grid: Entry[] = [];
+export const TEAMS: readonly Team[] = teams;
+export const GRID: readonly Entry[] = grid;
+
+const rebuildGrid = (): void => {
+  grid.length = 0;
+  teams.forEach((team, t) => team.drivers.forEach((driver, k) => grid.push({ team, driver, slot: t * 2 + k })));
+};
+rebuildGrid();
+
+/** What a career keeps of a team from season to season: the car, and the two drivers (the rest of a team never changes). */
+export interface RosterTeam {
+  ratings: [number, number, number, number];
+  drivers: [Driver, Driver];
+}
+
+const copyTeam = (t: { ratings: readonly number[]; drivers: readonly [Driver, Driver] }): RosterTeam => ({
+  ratings: [t.ratings[0]!, t.ratings[1]!, t.ratings[2]!, t.ratings[3]!],
+  drivers: [{ ...t.drivers[0] }, { ...t.drivers[1] }],
+});
+
+/** The teams of the 2026 grid, as they were at the start, in the order of `TEAMS`. */
+export const baseRoster = (): RosterTeam[] => baseTeams().map(copyTeam);
+
+/** The grid being raced now, copied (in the order of `TEAMS`). */
+export const currentRoster = (): RosterTeam[] => teams.map(copyTeam);
+
+/** Puts a roster on the grid: each team (in the order of `TEAMS`) gets its car and its two drivers. */
+export function applyRoster(roster: readonly RosterTeam[]): void {
+  if (roster.length !== teams.length) throw new Error('A roster has a seat for every team.');
+  roster.forEach((r, i) => {
+    const t = copyTeam(r);
+    teams[i]!.ratings = t.ratings;
+    teams[i]!.drivers = t.drivers;
+  });
+  rebuildGrid();
+}
+
+/** Back to the 2026 grid. */
+export const resetRoster = (): void => applyRoster(baseRoster());
 
 export const entryFor = (code: string): Entry => {
   const entry = GRID.find((e) => e.driver.code === code);
@@ -127,3 +189,9 @@ export const entryFor = (code: string): Entry => {
 };
 
 export const teamOf = (code: string): Team => entryFor(code).team;
+
+/** The place of a team in `TEAMS` (the box it has in the pit lane). */
+export const teamIndex = (id: string): number => teams.findIndex((t) => t.id === id);
+
+/** How quick a car is as a single number: top speed, acceleration and (a little more) grip, a rating of 3 to 5. */
+export const strengthOf = (ratings: readonly number[]): number => (ratings[0]! + ratings[1]! + 1.3 * ratings[2]!) / 3.3;

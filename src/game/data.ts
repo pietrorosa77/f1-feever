@@ -209,10 +209,10 @@ export interface TyreDef {
 }
 
 export const TYRES: Record<TyreId, TyreDef> = {
-  soft: { id: 'soft', name: 'Soft', color: '#ff5a5a', blurb: 'the most grip, and the quickest to wear out', dry: 1.06, rain: 0.76, life: 0.4 },
-  medium: { id: 'medium', name: 'Medium', color: '#ffd23f', blurb: 'a bit of everything', dry: 1, rain: 0.76, life: 0.58 },
-  hard: { id: 'hard', name: 'Hard', color: '#f1f1f1', blurb: 'the least grip, and they last', dry: 0.95, rain: 0.76, life: 0.8 },
-  wet: { id: 'wet', name: 'Wet', color: '#3fb6ff', blurb: 'grooved: the only tyre that grips in the rain, and it melts on a dry road', dry: 0.82, rain: 1.34, life: 0.5 },
+  soft: { id: 'soft', name: 'Soft', color: '#ff5a5a', blurb: 'the most grip, and the quickest to wear out', dry: 1.12, rain: 0.58, life: 0.4 },
+  medium: { id: 'medium', name: 'Medium', color: '#ffd23f', blurb: 'a bit of everything', dry: 1, rain: 0.55, life: 0.58 },
+  hard: { id: 'hard', name: 'Hard', color: '#f1f1f1', blurb: 'the least grip, and they last', dry: 0.9, rain: 0.5, life: 0.8 },
+  wet: { id: 'wet', name: 'Wet', color: '#3fb6ff', blurb: 'grooved: the only tyre that grips in the rain, and it melts on a dry road', dry: 0.64, rain: 1.34, life: 0.5 },
 };
 
 /**
@@ -231,10 +231,22 @@ export const LOOSE = {
   time: 0.95,
   rate: 6.2,
   immune: 2.6,
-  brake: 0.72,
-  accel: 0.78,
+  brake: 0.8,
+  accel: 0.8,
+  /** A slick on a wet road cannot put its power down at speed either: it aquaplanes, and the car cannot get to its top speed. */
+  top: 0.16,
   care: 0.3,
   skill: 1.5,
+} as const;
+
+/**
+ * How much the tyres' grip counts for in braking and in pulling away (on top of the corners, where it always counts): the share of a
+ * tyre's grip, against the grip the right tyre has in the same weather, that the brakes and the traction keep or lose. A soft set
+ * brakes later and pulls away harder than a hard one; a wet set on a dry road brakes and pulls away badly.
+ */
+export const COMPOUND = {
+  brake: 0.55,
+  accel: 0.4,
 } as const;
 
 /* ------------------------------------------------------- tyre temperature */
@@ -286,7 +298,7 @@ export function tempGrip(temp: number, wet = 0): number {
 const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);
 
 /** A wet tyre on a dry road wears this much faster. */
-export const WET_MELTDOWN = 1.7;
+export const WET_MELTDOWN = 2.2;
 /** A Grand Prix needs at least one stop for tyres: a car that finishes without one is given this many seconds. */
 export const STOP_PENALTY = 30;
 
@@ -388,7 +400,7 @@ export const SHOWER = {
   warn: 0.03,
   build: 14,
   soak: 22,
-  wet: 0.4,
+  wet: 0.35,
 } as const;
 
 /* ------------------------------------------------------------------ setup */

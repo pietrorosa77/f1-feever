@@ -1,4 +1,5 @@
 import { CALENDAR } from './calendar';
+import type { Standings } from './career';
 import type { Weather } from './data';
 import { POINTS_TABLE } from './data';
 import { cleanRace, type RaceSettings } from './session';
@@ -32,27 +33,32 @@ export function newSeason(settings: RaceSettings, seed: number): Season {
 export const nextRound = (season: Season): number => season.rounds.length;
 export const seasonOver = (season: Season): boolean => season.rounds.length >= ROUNDS;
 
-const codes = new Set(GRID.map((e) => e.driver.code));
-const isOrder = (order: unknown): order is string[] =>
+/** The codes of the drivers on the grid being raced now. */
+const liveCodes = (): Set<string> => new Set(GRID.map((e) => e.driver.code));
+const isOrder = (order: unknown, codes: ReadonlySet<string>): order is string[] =>
   Array.isArray(order) && order.length === codes.size && new Set(order).size === codes.size && order.every((c) => typeof c === 'string' && codes.has(c));
 
 /** Adds a Grand Prix to the season. It refuses a result that is not a full grid, or a season that is over. */
 export function recordRound(season: Season, record: RoundRecord): Season {
-  if (seasonOver(season) || !isOrder(record.order) || !codes.has(record.fastest)) throw new Error('That result does not belong to the next Grand Prix.');
+  const codes = liveCodes();
+  if (seasonOver(season) || !isOrder(record.order, codes) || !codes.has(record.fastest)) throw new Error('That result does not belong to the next Grand Prix.');
   return { ...season, rounds: [...season.rounds, { order: record.order.slice(), fastest: record.fastest, weather: record.weather, night: record.night }] };
 }
 
-/** A season read from storage, or null for anything that is not one the game could have saved. */
-export function decodeSeason(value: unknown): Season | null {
+/**
+ * A season read from storage, or null for anything that is not one the game could have saved. `codes` are the drivers of the grid
+ * the season was raced on (the grid of now, when it is not said): the drivers of a career are not the drivers of 2026.
+ */
+export function decodeSeason(value: unknown, codes: ReadonlySet<string> = liveCodes()): Season | null {
   if (typeof value !== 'object' || value === null) return null;
   const v = value as Partial<Season>;
   if (v.version !== SEASON_VERSION || typeof v.seed !== 'number' || !Array.isArray(v.rounds) || v.rounds.length > ROUNDS) return null;
   const rounds: RoundRecord[] = [];
   for (const r of v.rounds as Partial<RoundRecord>[]) {
-    if (!r || !isOrder(r.order) || typeof r.fastest !== 'string' || !codes.has(r.fastest)) return null;
+    if (!r || !isOrder(r.order, codes) || typeof r.fastest !== 'string' || !codes.has(r.fastest)) return null;
     rounds.push({ order: r.order.slice(), fastest: r.fastest, weather: r.weather === 'rain' ? 'rain' : 'dry', night: r.night === true });
   }
-  return { version: SEASON_VERSION, seed: v.seed, settings: cleanRace(v.settings), rounds };
+  return { version: SEASON_VERSION, seed: v.seed, settings: cleanRace(v.settings, codes), rounds };
 }
 
 export interface DriverScore {
@@ -90,4 +96,12 @@ export function teamStandings(season: Season): TeamScore[] {
   return TEAMS.map((team, i) => ({ team, points: points.get(team.id)!, i }))
     .sort((a, b) => b.points - a.points || a.i - b.i)
     .map(({ team, points: p }) => ({ team, points: p }));
+}
+
+/** The standings as the winter of a career reads them: the two tables, the best first. */
+export function standingsOf(season: Season): Standings {
+  return {
+    drivers: driverStandings(season).map(({ code, points, wins, podiums }) => ({ code, points, wins, podiums })),
+    teams: teamStandings(season).map((t) => ({ id: t.team.id, points: t.points })),
+  };
 }

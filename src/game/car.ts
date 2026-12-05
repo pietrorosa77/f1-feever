@@ -1,5 +1,5 @@
 import { clamp } from '../core/math';
-import { AERO, CAR_INERTIA, CAR_MODEL, DRAFT, ERS, LOOSE, PACE, TYRES, TYRE_TEMP, tempGrip, type Setup, type TyreId } from './data';
+import { AERO, CAR_INERTIA, CAR_MODEL, COMPOUND, DRAFT, ERS, LOOSE, PACE, TYRES, TYRE_TEMP, tempGrip, type Setup, type TyreId } from './data';
 import type { QualiState } from './qualifying';
 import type { Entry } from './roster';
 import { TrackLocation } from './track';
@@ -272,14 +272,18 @@ export class Car {
     this.tempGrip = tempGrip(this.temp, wet);
     const tyre = t.dry + (t.rain - t.dry) * wet;
     const grip = tyre * this.tempGrip * (1 - 0.27 * this.wear * this.wear) * (1 - 0.16 * this.dirt) * (1 - 0.14 * damage);
+    // Against what the right tyre has in this weather (a dry set on a dry road, a wet set in the rain), the brakes and the traction
+    // keep this much: a soft set stops later than a hard one, and a wet set on a dry road, or a slick in the rain, hardly bites.
+    const fit = tyre / (1 + (TYRES.wet.rain - 1) * wet);
+    const bite = (share: number): number => 1 + share * (fit - 1);
     // Open wings (X mode) are quick in a straight line and give less grip, and less to brake with.
     const open = this.aero;
     this.spec.gripClosed = this.base.grip * grip;
     this.spec.grip = this.spec.gripClosed * (1 - AERO.xGrip * open);
-    this.spec.topSpeed = this.base.topSpeed * (1 - 0.2 * damage ** 1.3) * (1 - 0.03 * this.wear) * (1 + AERO.xTop * open);
+    this.spec.topSpeed = this.base.topSpeed * (1 - 0.2 * damage ** 1.3) * (1 - 0.03 * this.wear) * (1 + AERO.xTop * open) * (1 - LOOSE.top * loose);
     // Cold tyres, and slicks on a wet road, pull away and stop worse.
-    this.spec.accel = this.base.accel * (1 - 0.24 * damage) * (0.7 + 0.3 * this.tempGrip) * (1 - (1 - LOOSE.accel) * loose);
-    this.spec.brake = this.base.brake * (1 - 0.06 * this.wear) * (1 - 0.08 * damage) * (1 - AERO.xBrake * open) * (0.55 + 0.45 * this.tempGrip) * (1 - (1 - LOOSE.brake) * loose);
+    this.spec.accel = this.base.accel * (1 - 0.24 * damage) * (0.7 + 0.3 * this.tempGrip) * (1 - (1 - LOOSE.accel) * loose) * bite(COMPOUND.accel);
+    this.spec.brake = this.base.brake * (1 - 0.06 * this.wear) * (1 - 0.08 * damage) * (1 - AERO.xBrake * open) * (0.55 + 0.45 * this.tempGrip) * (1 - (1 - LOOSE.brake) * loose) * bite(COMPOUND.brake);
     this.spec.steer = this.base.steer * (1 - 0.05 * damage);
   }
 
