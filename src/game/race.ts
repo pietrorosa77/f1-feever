@@ -7,11 +7,14 @@ import {
   DIFFICULTIES,
   DRAFT,
   ERS,
+  PACE,
+  SHOWER,
   SIM_DT,
   STOP_PENALTY,
   THEMES,
   TYRES,
   TYRE_ORDER,
+  TYRE_TEMP,
   WEATHERS,
   WET_MELTDOWN,
   plannedStop,
@@ -40,12 +43,14 @@ export type RaceEvent =
   | { type: 'finish'; car: number; position: number }
   | { type: 'respawn'; car: number; x: number; y: number }
   | { type: 'pit'; car: number; stage: 'enter' | 'stop' | 'go' | 'leave' }
-  /** A car went over oil, or a piece of a car, and spun. */
-  | { type: 'spin'; car: number; cause: HazardKind; x: number; y: number }
+  /** A car went over oil, or a piece of a car, and spun; or lost the rear of a slick on a wet road. */
+  | { type: 'spin'; car: number; cause: HazardKind | 'wet'; x: number; y: number }
   /** A car finished a race without the stop it had to make: its time is given these seconds more. */
   | { type: 'penalty'; car: number; seconds: number }
   /** The chequered flag falls on a qualifying session: whoever has started a timed lap may finish it. */
-  | { type: 'flag' };
+  | { type: 'flag' }
+  /** The sky is darkening over a dry race (`warning`), and then the rain starts (`rain`). */
+  | { type: 'weather'; stage: 'warning' | 'rain' };
 
 export interface HumanKeys {
   up: boolean;
@@ -82,6 +87,8 @@ export interface RaceConfig {
   seed: number;
   difficulty: Difficulty;
   weather: Weather;
+  /** The share of the distance of the race (from 0 to 1) at which a shower begins, in a race that starts dry; or null for none. */
+  shower?: number | null;
   /** Driving aid for the human: brake automatically before a corner that would be taken too fast. */
   assist?: boolean;
   /** `qualifying`: a timed session that starts with every car in its box in the pit lane, instead of a race from the grid. */
@@ -132,22 +139,26 @@ const HOLD_MIN = 0.7;
 const HOLD_MAX = 1.6;
 const FINISH_GRACE = 9;
 const MAX_RACE_TIME = 1500;
-/** The speed limit in the pit lane, and how hard a car brakes for it and for its box, and how hard it pulls away. */
-export const PIT_LIMIT = 190;
-const PIT_BRAKE = 640;
-const PIT_ACCEL = 520;
+/**
+ * The speed limit in the pit lane (80 km/h on the HUD), and how hard a car brakes for it and for its box, and how hard it pulls away.
+ * The lane is slower than the road by more than it was: a car that did not slow down would go through it in a moment.
+ */
+const PIT_PACE = 1.5;
+export const PIT_LIMIT = 190 * PIT_PACE;
+const PIT_BRAKE = 640 * PIT_PACE;
+const PIT_ACCEL = 520 * PIT_PACE;
 const PIT_RAMP = 300;
 const PIT_APPROACH = 100;
 /** The turn out of a bay into the lane (the radius of the quarter of a circle), and how fast a car goes through it, backwards or forwards. */
 const BAY_TURN = 70;
-const BAY_SPEED = 120;
+const BAY_SPEED = 120 * PIT_PACE;
 /** How long a stop takes: the wheels, and the repairs. */
 const PIT_SERVICE = 2.4;
 const PIT_REPAIR = 2.6;
-const CAR_RESTITUTION_SPEED = 70;
+const CAR_RESTITUTION_SPEED = 70 * PACE;
 /** What a car's impact has to be to knock pieces off it. */
-const DEBRIS_CAR_HIT = 250;
-const DEBRIS_WALL_HIT = 300;
+const DEBRIS_CAR_HIT = 250 * PACE;
+const DEBRIS_WALL_HIT = 300 * PACE;
 /** The tyres of a qualifying session wear as if it were this many laps long: they are only needed for a few. */
 const QUALI_WEAR_LAPS = 50;
 /** Whether a race has a stop that has to be made: only a race of more than a lap or two. */
@@ -163,7 +174,17 @@ export class Race {
   readonly laps: number;
   readonly cars: Car[] = [];
   readonly surface: Surface;
+  /** The weather the race began in: wet or dry (see `wetness` for what it is now). */
   readonly weather: Weather;
+  /** How wet the road is, from 0 (dry) to 1 (soaked), and how hard it is raining: both are 1 all through a race that starts in the rain, and rise from 0 in one that gets a shower. */
+  wetness = 0;
+  rain = 0;
+  /** The share of the race at which a shower is due (null for none), and the time of the race at which it began (-1 until it has). */
+  readonly showerAt: number | null;
+  private rainFrom = -1;
+  private warned = false;
+  private readonly roadGrip: number;
+  private readonly offroadGrip: number;
   readonly difficulty: Difficulty;
   readonly aiSpeed: number;
   readonly catchUp: number;
@@ -224,8 +245,13 @@ export class Race {
     this.assist = cfg.assist ?? false;
     this.hazards = new HazardField(cfg.seed, this.kind === 'race' && (cfg.spills ?? true), cfg.track);
     const theme = THEMES[cfg.track.theme];
-    const wet = WEATHERS[cfg.weather];
-    this.surface = { roadGrip: theme.roadGrip * wet.roadGrip, offroadGrip: theme.offroadGrip * wet.offroadGrip, offroadDrag: theme.offroadDrag };
+    this.roadGrip = theme.roadGrip;
+    this.offroadGrip = theme.offroadGrip;
+    this.wetness = this.rain = cfg.weather === 'rain' ? 1 : 0;
+    // Only a race that starts dry gets a shower, and a qualifying session never does.
+    this.showerAt = this.kind === 'race' && cfg.weather === 'dry' ? (cfg.shower ?? null) : null;
+    this.surface = { roadGrip: 1, offroadGrip: 1, offroadDrag: theme.offroadDrag, wet: this.wetness };
+    this.updateSurface();
 
     const setups = [...cfg.setups].sort((a, b) => a.index - b.index);
     for (const setup of setups) {
@@ -248,11 +274,47 @@ export class Race {
       car.seg = car.loc.seg;
       car.lastS = car.loc.s;
       car.progress = -cfg.track.length + car.loc.s;
-      car.refreshSpec(cfg.weather);
+      car.refreshSpec(this.wetness);
     });
     for (const car of this.cars) this.drivers[car.index] = new AIDriver(car, this);
     if (this.kind === 'qualifying') this.openSession();
     this.sortOrder();
+  }
+
+  /** What the road gives a car now: the grip of the theme, and less of it the wetter the road is. */
+  private updateSurface(): void {
+    const wet = WEATHERS.rain;
+    this.surface.roadGrip = this.roadGrip * lerp(1, wet.roadGrip, this.wetness);
+    this.surface.offroadGrip = this.offroadGrip * lerp(1, wet.offroadGrip, this.wetness);
+    this.surface.wet = this.wetness;
+  }
+
+  /**
+   * A shower, when one is due: the sky darkens as the leader nears the share of the race it was due at, then the rain builds up, the
+   * road is soaked a little after, and it does not stop. (The wetness only ever goes up.)
+   */
+  private updateWeather(): void {
+    if (this.showerAt === null || this.phase !== 'running') return;
+    if (this.rainFrom < 0) {
+      const lead = this.order[0];
+      const share = lead ? lead.progress / (this.laps * this.track.length) : 0;
+      if (!this.warned && share >= this.showerAt - SHOWER.warn) {
+        this.warned = true;
+        this.emit({ type: 'weather', stage: 'warning' });
+      }
+      if (share < this.showerAt) return;
+      this.rainFrom = this.time;
+      this.emit({ type: 'weather', stage: 'rain' });
+    }
+    const since = this.time - this.rainFrom;
+    this.rain = Math.max(this.rain, smooth(since / SHOWER.build));
+    this.wetness = Math.max(this.wetness, smooth((since - 4) / SHOWER.soak));
+    this.updateSurface();
+  }
+
+  /** Whether the road is wet enough to be called wet: the wings stay closed, and the computer drivers want wet tyres. */
+  get isWet(): boolean {
+    return this.wetness >= SHOWER.wet;
   }
 
   emit(e: RaceEvent): void {
@@ -296,13 +358,21 @@ export class Race {
     if (this.phase === 'over') return;
 
     this.time += dt;
+    this.updateWeather();
     this.readInputs(dt);
     for (const car of this.cars) {
       this.updateSystems(car, dt);
-      car.refreshSpec(this.weather);
+      car.refreshSpec(this.wetness);
       if (car.pitStage === 'garage') this.stepGarage(car);
       else if (car.pitStage !== 'none') this.stepPit(car, dt);
-      else car.integrate(dt, this.surface);
+      else {
+        car.integrate(dt, this.surface);
+        // A slick on a wet road has lost its rear: the people watching are told.
+        if (car.lostRear) {
+          car.lostRear = false;
+          this.emit({ type: 'spin', car: car.index, cause: 'wet', x: car.x, y: car.y });
+        }
+      }
     }
     this.collide(dt);
     this.updateTracking();
@@ -413,7 +483,7 @@ export class Race {
     const over = vf - limit * (1 + TUNING.assistMargin);
     if (over <= 0) return;
     car.input.throttle = 0;
-    car.input.brake = clamp(over / 45 + 0.25, 0.25, 1);
+    car.input.brake = clamp(over / (45 * PACE) + 0.25, 0.25, 1);
     human.assisting = 0.25;
   }
 
@@ -435,7 +505,7 @@ export class Race {
           this.hazards.fromImpact(this, a, this.contact.x, this.contact.y, speed);
           this.hazards.fromImpact(this, b, this.contact.x, this.contact.y, speed * 0.8);
         }
-        const base = Math.max(0, speed - 110) * 0.045;
+        const base = Math.max(0, speed - 110 * PACE) * (0.045 / PACE);
         if (base > 0) {
           a.hurt(base * clamp(b.spec.mass / a.spec.mass, 0.5, 2));
           b.hurt(base * clamp(a.spec.mass / b.spec.mass, 0.5, 2));
@@ -453,7 +523,7 @@ export class Race {
         car.vx *= scrape;
         car.vy *= scrape;
       }
-      if (speed > 90) this.emit({ type: 'impact', x: this.contact.x, y: this.contact.y, car: car.index, strength: speed, wall: true });
+      if (speed > 90 * PACE) this.emit({ type: 'impact', x: this.contact.x, y: this.contact.y, car: car.index, strength: speed, wall: true });
       if (speed > DEBRIS_WALL_HIT) this.hazards.fromImpact(this, car, this.contact.x, this.contact.y, speed);
       const dmg = Math.max(0, speed - TUNING.wallDamageSpeed) * TUNING.wallDamageRate;
       if (dmg > 0) car.hurt(dmg);
@@ -526,7 +596,7 @@ export class Race {
     const inp = car.input;
     const free = car.pitStage === 'none' && car.spin <= 0;
     // The wings open on a straight with the throttle down, and close for the brakes and the corners; in the wet they stay closed.
-    const open = free && this.weather === 'dry' && car.speed > AERO.minSpeed && inp.throttle >= (car.aero > 0.5 ? AERO.stayThrottle : AERO.minThrottle) && inp.brake <= 0 && Math.abs(inp.steer) <= AERO.maxSteer;
+    const open = free && this.wetness < 0.3 && car.speed > AERO.minSpeed && inp.throttle >= (car.aero > 0.5 ? AERO.stayThrottle : AERO.minThrottle) && inp.brake <= 0 && Math.abs(inp.steer) <= AERO.maxSteer;
     car.aero = moveToward(car.aero, open ? 1 : 0, dt / (open ? AERO.open : AERO.close));
 
     // The battery: deployed on the button, with the throttle down, and charged by the brakes and by coasting.
@@ -535,9 +605,9 @@ export class Race {
     let rate = 0;
     if (wants) {
       rate = -ERS.drain * (car.overtake ? ERS.overtakeDrain : 1);
-    } else if (inp.brake > 0 && car.speed > 80) {
+    } else if (inp.brake > 0 && car.speed > 80 * PACE) {
       rate = ERS.regenBrake * inp.brake;
-    } else if (inp.throttle <= 0 && inp.brake <= 0 && car.speed > 60) {
+    } else if (inp.throttle <= 0 && inp.brake <= 0 && car.speed > 60 * PACE) {
       rate = ERS.regenCoast;
     } else {
       rate = ERS.regenIdle;
@@ -550,12 +620,12 @@ export class Race {
     const cars = this.cars;
     for (const car of cars) {
       let target = 0;
-      if (car.speed > 220 && car.pitStage === 'none') {
+      if (car.speed > 220 * PACE && car.pitStage === 'none') {
         const c = Math.cos(car.angle);
         const s = Math.sin(car.angle);
         const len = car.spec.length;
         for (const o of cars) {
-          if (o === car || o.pitStage !== 'none' || o.speed < 160) continue;
+          if (o === car || o.pitStage !== 'none' || o.speed < 160 * PACE) continue;
           const dx = o.x - car.x;
           const dy = o.y - car.y;
           const ahead = dx * c + dy * s;
@@ -586,25 +656,28 @@ export class Race {
         !ahead.finished &&
         car.pitStage === 'none' &&
         ahead.pitStage === 'none' &&
-        car.speed > 120 &&
-        (ahead.progress - car.progress) / Math.max(180, car.speed) < ERS.gap;
+        car.speed > 120 * PACE &&
+        (ahead.progress - car.progress) / Math.max(180 * PACE, car.speed) < ERS.gap;
     }
   }
 
   /**
-   * Tyres wear with the distance and with the corners and the sliding, and with the wrong kind for the weather; grass sticks to
-   * them. The wear is counted in the length of the race: a set of tyres lasts a share of a Grand Prix, whatever the number of laps.
+   * Tyres wear with the distance and with the corners and the sliding, and with the wrong kind for the weather (and with too much
+   * heat); grass sticks to them. The wear is counted in the length of the race: a set of tyres lasts a share of a Grand Prix,
+   * whatever the number of laps.
    */
   private updateTyres(dt: number): void {
-    const dry = this.weather === 'dry';
+    const dry = 1 - this.wetness;
     for (const car of this.cars) {
       if (car.pitStage !== 'none' || car.finished) continue;
       const t = TYRES[car.tyre];
-      const meltdown = t.id === 'wet' && dry ? WET_MELTDOWN : 1;
+      // A wet tyre melts on a dry road: the drier it is, the faster.
+      const meltdown = t.id === 'wet' ? 1 + (WET_MELTDOWN - 1) * dry : 1;
+      const hot = 1 + TYRE_TEMP.hotWear * clamp((car.temp - TYRE_TEMP.high) / (0.4 * TYRE_TEMP.high), 0, 1);
       const slide = Math.min(1, Math.abs(car.slip) * 4) + (car.offroad ? 0.6 : 0);
       // A steady pace wears a set out over its share of the race; a car that slides wears it faster.
       const load = 0.75 + 1.25 * slide;
-      car.wear = Math.min(1, car.wear + ((car.speed * dt) / (t.life * this.distance)) * load * meltdown);
+      car.wear = Math.min(1, car.wear + ((car.speed * dt) / (t.life * this.distance)) * load * meltdown * hot);
       car.dirt = clamp(car.dirt + (car.offroad ? 0.35 : -0.12) * dt, 0, 1);
     }
   }
@@ -621,9 +694,9 @@ export class Race {
     return clamp(car.progress / (this.laps * this.track.length), 0, 1);
   }
 
-  /** The dry tyres (or the wet ones, in the rain) that get a car from here to the flag with some of their life to spare. */
+  /** The dry tyres (or the wet ones, once the road is wet) that get a car from here to the flag with some of their life to spare. */
   recommendedTyre(car: Car): TyreId {
-    if (this.weather === 'rain') return 'wet';
+    if (this.isWet) return 'wet';
     return tyreForDistance(1 - this.done(car));
   }
 
@@ -645,7 +718,8 @@ export class Race {
         const done = this.done(car);
         const left = 1 - done;
         const spread = ((car.index * 37) % 11) / 100;
-        const wrongTyre = (this.weather === 'rain' && car.tyre !== 'wet') || (this.weather === 'dry' && car.tyre === 'wet');
+        // The teams do not all come in at once when it starts to rain: some read the sky sooner than others.
+        const wrongTyre = (this.wetness > SHOWER.wet + spread * 2 && car.tyre !== 'wet') || (this.wetness < 0.15 && car.tyre === 'wet');
         // The first stop is planned for the tyres the car started on; later ones are for tyres that are gone, or for a car that is hurt.
         const planned = this.mandatoryStop && car.pitStops === 0 && done >= plannedStop(car.startTyre, spread);
         const worn = car.wear > 0.62 + spread && left > 0.2;
@@ -663,7 +737,7 @@ export class Race {
     const pit = this.track.pit;
     if (!pit || !car.pitWant || car.pitStage !== 'none') return;
     const u = this.signed(car.loc.s);
-    if (u < pit.entry || u >= pit.entry + 70 || car.speed <= 20) return;
+    if (u < pit.entry || u >= pit.entry + 70 * PACE || car.speed <= 20 * PACE) return;
     // Two cars of a team cannot be serviced in the same box at once: the computer driver goes round again.
     if (this.kind === 'race' && (!car.human || car.autopilot) && this.cars.some((o) => o !== car && o.pitStage !== 'none' && this.teamIndex(o) === this.teamIndex(car))) return;
     this.enterPit(car);
@@ -774,7 +848,7 @@ export class Race {
       car.pitTime -= dt;
       v = 0;
       if (car.pitTime <= 0) {
-        car.service(car.pitTyre);
+        car.service(car.pitTyre, this.kind === 'qualifying' ? TYRE_TEMP.garage : TYRE_TEMP.stop);
         car.pitStops++;
         car.pitStage = 'out';
         this.emit({ type: 'pit', car: car.index, stage: 'go' });
@@ -782,10 +856,10 @@ export class Race {
     } else if (car.pitStage === 'in') {
       // Brake for the limit, and for the box, so as to stop on it.
       const toBox = Math.max(0, car.pitBox - car.pitU);
-      const brakeTo = Math.sqrt(2 * PIT_BRAKE * 0.8 * toBox) + 8;
+      const brakeTo = Math.sqrt(2 * PIT_BRAKE * 0.8 * toBox) + 8 * PIT_PACE;
       const want = Math.min(PIT_LIMIT, brakeTo);
       v = v > want ? Math.max(want, v - PIT_BRAKE * 1.6 * dt) : Math.min(want, v + PIT_ACCEL * dt);
-      if (toBox < 1.5 && v < 25) {
+      if (toBox < 1.5 && v < 25 * PIT_PACE) {
         car.pitU = car.pitBox;
         v = 0;
         if (session) {
@@ -1018,7 +1092,7 @@ export class Race {
     for (const c of this.cars) {
       if (c.pitStage !== 'none') continue;
       const gap = (((pit.exit - c.loc.s) % L) + L) % L;
-      out.push({ car: c, seconds: gap / Math.max(180, c.speed), flying: !!c.quali && c.quali.lapStart >= 0 });
+      out.push({ car: c, seconds: gap / Math.max(180 * PACE, c.speed), flying: !!c.quali && c.quali.lapStart >= 0 });
     }
     return out.sort((a, b) => a.seconds - b.seconds);
   }
@@ -1072,7 +1146,9 @@ export class Race {
         q.exitAt = Infinity;
       }
       car.quali = q;
-      car.refreshSpec(this.weather);
+      // The tyres of a session are cold when the car leaves its bay: warming them is what the out lap is for.
+      car.temp = TYRE_TEMP.garage;
+      car.refreshSpec(this.wetness);
     }
   }
 

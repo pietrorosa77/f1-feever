@@ -1,11 +1,16 @@
-import { clamp, wrapAngle } from '../core/math';
+import { TAU, clamp, wrapAngle } from '../core/math';
 import { Rng, hashInts } from '../core/rng';
 import { maxTurnRate, type Car } from './car';
-import { AERO, DRAFT, ERS } from './data';
+import { AERO, DRAFT, ERS, LOOSE, PACE } from './data';
 import { cornerSpeedLimit } from './planning';
 import { FLYING_LAP_PACE, SLOW_LAP_PACE } from './qualifying';
 import type { Race } from './race';
 import { TrackPoint } from './track';
+
+/** How a computer driver warms its tyres on an out lap: it swings from side to side (seconds for a swing, share of full lock) until they are this warm. */
+const WEAVE_PERIOD = 1.25;
+const WEAVE_AMOUNT = 0.75;
+const WEAVE_UNTIL = 0.97;
 
 /** Something on the road ahead that a car would rather not drive into: how far from its middle the car's middle has to stay, where across the road it is, and how far ahead. */
 interface Obstacle {
@@ -26,7 +31,7 @@ export class AIDriver {
   /** Where across the road the car was when it first moved: its place on the grid. */
   private gridLat: number | null = null;
   private tick = 0;
-  private vTarget = 300;
+  private vTarget = 300 * PACE;
   private speedCap = Infinity;
   private avoidTimer = 0;
   private avoidLateral = 0;
@@ -70,11 +75,11 @@ export class AIDriver {
     if ((this.tick + car.index) % 4 === 0) this.perceive(vf, c, s);
 
     const loc = car.loc;
-    const look = clamp(55 + speed * 0.3, 70, 280);
+    const look = clamp(55 + speed * 0.3, 70, 280 * PACE);
     const pt = this.look;
     race.track.pointAt(loc.s + look, pt);
     let lat = car.ai.laneBias * pt.hw * 0.5;
-    lat += -Math.sign(pt.kappa) * Math.min(1, Math.abs(pt.kappa) * 260) * pt.hw * 0.45;
+    lat += -Math.sign(pt.kappa) * Math.min(1, Math.abs(pt.kappa) * 260 * PACE) * pt.hw * 0.45;
     // Out of the way of the cars that are on a timed lap: at the edge of the road, on the right.
     if (this.slow) lat = lat * 0.3 - pt.hw * 0.5;
     // On the grid, and up to the line, a car keeps to its own column: the cars of the other one are only a few feet away.
@@ -101,7 +106,7 @@ export class AIDriver {
       return;
     }
 
-    if (speed < 30 && race.time > 2.5 && car.spin <= 0) this.stuckTime += dt;
+    if (speed < 30 * PACE && race.time > 2.5 && car.spin <= 0) this.stuckTime += dt;
     else this.stuckTime = Math.max(0, this.stuckTime - dt * 2);
     this.stuckClock += dt;
     if (this.stuckClock > 14) {
@@ -124,14 +129,25 @@ export class AIDriver {
     const diff = target - vf;
     let throttle = 0;
     let brake = 0;
-    if (diff > 3) throttle = clamp(diff / 35, 0.25, 1);
-    else if (diff < -10) brake = clamp((-diff - 10) / 55 + 0.15, 0.15, 1);
+    if (diff > 3 * PACE) throttle = clamp(diff / (35 * PACE), 0.25, 1);
+    else if (diff < -10 * PACE) brake = clamp((-diff - 10 * PACE) / (55 * PACE) + 0.15, 0.15, 1);
     throttle *= 1 - 0.35 * Math.min(1, Math.abs(err));
 
     inp.throttle = throttle;
     inp.brake = brake;
-    inp.steer = clamp(err * 2.6 - car.w * 0.22, -1, 1);
+    inp.steer = clamp(err * 2.6 - car.w * 0.22 + this.weave(speed, pt.kappa), -1, 1);
     inp.boost = this.wantsBoost(throttle, brake, err);
+  }
+
+  /**
+   * On the out lap of a session the tyres are cold, and a driver gets heat into them by swinging the car from side to side, as the
+   * real drivers do: the computer drivers weave on the straights until their tyres are in the window, and not in the bends.
+   */
+  private weave(speed: number, kappa: number): number {
+    const { car, race } = this;
+    if (race.kind !== 'qualifying' || !this.slow || car.pitStage !== 'none' || car.temp >= WEAVE_UNTIL) return 0;
+    if (speed < car.spec.topSpeed * 0.35 || Math.abs(kappa) > 1 / (2400 * PACE)) return 0;
+    return WEAVE_AMOUNT * Math.sin((race.time * TAU) / WEAVE_PERIOD + car.index * 1.7);
   }
 
   /**
@@ -147,7 +163,7 @@ export class AIDriver {
     if (car.lap < 1) return false;
     if (car.overtake) return true;
     const behind = race.order[car.position];
-    const chased = !!behind && !behind.finished && behind.pitStage === 'none' && (car.progress - behind.progress) / Math.max(180, behind.speed) < ERS.gap;
+    const chased = !!behind && !behind.finished && behind.pitStage === 'none' && (car.progress - behind.progress) / Math.max(180 * PACE, behind.speed) < ERS.gap;
     return (chased && car.ers > 0.45) || car.ers > 0.92;
   }
 
@@ -178,7 +194,7 @@ export class AIDriver {
     if (blocker) {
       const bv = blocker.vx * c + blocker.vy * s;
       const free = Math.max(0, blockDs - len - 30);
-      this.speedCap = Math.max(30, bv + Math.sqrt(2 * car.spec.brake * 0.45 * race.surface.roadGrip * free));
+      this.speedCap = Math.max(30 * PACE, bv + Math.sqrt(2 * car.spec.brake * 0.45 * race.surface.roadGrip * free));
     }
     this.planLateral(reach);
   }
@@ -202,7 +218,7 @@ export class AIDriver {
       if (o === car || o.pitStage !== 'none') continue;
       const ds = ahead(o.loc.s);
       const alongside = ds > -car.spec.length * 0.8 && ds < car.spec.length * 0.3;
-      if (!alongside && (ds < car.spec.length * 0.3 || ds > reach || car.speed - o.speed < 60)) continue;
+      if (!alongside && (ds < car.spec.length * 0.3 || ds > reach || car.speed - o.speed < 60 * PACE)) continue;
       obs.push({ clear: o.spec.radius + radius + 4, lat: o.loc.lateral, ds: Math.max(0, ds), car: true });
     }
     const far = reach + 160;
@@ -247,7 +263,8 @@ export class AIDriver {
   private limits(): { gripEff: number; decel: number; yawLimit: number } {
     const { car, race } = this;
     const spec = car.spec;
-    const corner = (race.weather === 'rain' ? 0.97 : 1) * (0.78 + 0.14 * car.ai.skill);
+    // On a slick in the wet a driver leaves the room that a car that can lose its rear needs.
+    const corner = (1 - 0.03 * race.wetness - LOOSE.care * car.loose) * (0.78 + 0.14 * car.ai.skill);
     return {
       gripEff: spec.gripClosed * race.surface.roadGrip * corner,
       decel: spec.brake * 0.72 * race.surface.roadGrip,
@@ -262,7 +279,7 @@ export class AIDriver {
     const spec = car.spec;
     const { gripEff, decel, yawLimit } = this.limits();
     // On a straight the wings open (in the dry), so that is the speed to aim for; the battery adds to it while it is deployed.
-    const wings = (race.weather === 'dry' ? 1 + AERO.xTop : 1) / (1 + AERO.xTop * car.aero);
+    const wings = (race.wetness < 0.3 ? 1 + AERO.xTop : 1) / (1 + AERO.xTop * car.aero);
     const push = 1 + (car.overtake ? ERS.overtakeTop : ERS.top) * car.boost;
     const top = spec.topSpeed * wings * push * car.ai.speedMul * race.aiSpeed * (1 + 0.6 * DRAFT.top * car.draft);
     let target = cornerSpeedLimit(race.track, car.loc.seg, car.loc.s, gripEff, decel, top, 48, yawLimit);
@@ -273,7 +290,7 @@ export class AIDriver {
     const human = race.nearestHuman(car.progress);
     if (race.kind === 'race' && human && !car.human && race.catchUp > 0) {
       const gap = human.progress - car.progress;
-      target *= 1 + clamp(gap / 2400, -1, 1) * race.catchUp;
+      target *= 1 + clamp(gap / (2400 * PACE), -1, 1) * race.catchUp;
     }
     return target;
   }

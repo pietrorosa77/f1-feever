@@ -8,8 +8,6 @@ import {
   LAP_CHOICES,
   SPRING_BLURBS,
   SPRING_LEVELS,
-  TRACK_WIDTHS,
-  TRACK_WIDTH_ORDER,
   TYRES,
   TYRE_ORDER,
   WING_BLURBS,
@@ -40,9 +38,9 @@ const TIME_TEXT = {
   night: ['NIGHT', 'every race under the floodlights'],
 } as const;
 const WEATHER_TEXT = {
-  auto: ['AUTO', 'the usual weather of each circuit: some races are wet'],
-  dry: ['DRY', 'a dry road at every race'],
-  rain: ['RAIN', 'a wet road: less grip, the cars slide and the rain lights are on'],
+  auto: ['AUTO', 'the usual weather of each circuit: some races are wet, and a dry one may get a shower'],
+  dry: ['DRY', 'a dry road at every race, and no rain'],
+  rain: ['RAIN', 'a wet road: slicks slide and spin, only wet tyres grip'],
 } as const;
 const QUALI_TEXT = {
   full: ['FULL SESSION', 'five minutes to set a lap: the grid is made from the times'],
@@ -95,7 +93,7 @@ export function createSetupScreen(app: AppApi, startMode: SetupMode): Screen {
 
   const refreshTrack = (): void => {
     const event = CIRCUITS[circuitIx]!;
-    drawTrackPreview(trackCanvas, buildCircuit(event, race.width));
+    drawTrackPreview(trackCanvas, buildCircuit(event));
     trackName.textContent = event.venue;
     trackInfo.textContent = `${event.gp}  ·  ${kmLabel(event)}`;
     clear(trackLinks);
@@ -188,16 +186,6 @@ export function createSetupScreen(app: AppApi, startMode: SetupMode): Screen {
       app.sfx('move');
     },
   );
-  const widthSel: Selector = selector(
-    'TRACK WIDTH',
-    () => [h('strong', null, TRACK_WIDTHS[race.width].name), h('small', null, TRACK_WIDTHS[race.width].blurb)],
-    (d) => {
-      race.width = TRACK_WIDTH_ORDER[wrap(TRACK_WIDTH_ORDER.indexOf(race.width), d, TRACK_WIDTH_ORDER.length)]!;
-      widthSel.refresh();
-      if (mode === 'race') refreshTrack();
-      app.sfx('move');
-    },
-  );
   const tyreSel: Selector = selector(
     'START TYRES',
     () => {
@@ -279,7 +267,6 @@ export function createSetupScreen(app: AppApi, startMode: SetupMode): Screen {
   menu.add({ el: diffSel.el, ...arrows(diffSel) });
   menu.add({ el: timeSel.el, ...arrows(timeSel) });
   menu.add({ el: weatherSel.el, ...arrows(weatherSel) });
-  menu.add({ el: widthSel.el, ...arrows(widthSel) });
   menu.add({ el: tyreSel.el, ...arrows(tyreSel) });
   menu.add({ el: wingSel.el, ...arrows(wingSel) });
   menu.add({ el: springSel.el, ...arrows(springSel) });
@@ -296,7 +283,7 @@ export function createSetupScreen(app: AppApi, startMode: SetupMode): Screen {
     circuitSel.el.style.display = quick ? '' : 'none';
     trackCard.style.display = quick ? '' : 'none';
     seasonNote.style.display = quick ? 'none' : '';
-    for (const sel of [modeSel, teamSel, driverSel, circuitSel, lapsSel, qualiSel, diffSel, timeSel, weatherSel, widthSel, tyreSel, wingSel, springSel]) sel.refresh();
+    for (const sel of [modeSel, teamSel, driverSel, circuitSel, lapsSel, qualiSel, diffSel, timeSel, weatherSel, tyreSel, wingSel, springSel]) sel.refresh();
     refreshCar();
     if (quick) refreshTrack();
   };
@@ -325,7 +312,6 @@ export function createSetupScreen(app: AppApi, startMode: SetupMode): Screen {
           diffSel.el,
           timeSel.el,
           weatherSel.el,
-          widthSel.el,
           tyreSel.el,
           wingSel.el,
           springSel.el,

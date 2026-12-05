@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CALENDAR, CIRCUITS } from '../src/game/calendar';
-import { CAR_MODEL, TRACK_WIDTH_ORDER, TRACK_WIDTHS } from '../src/game/data';
+import { CAR_MODEL, PACE, ROAD_WIDTH } from '../src/game/data';
 import { MIN_SHOULDER, PIT_SHOULDER, buildCircuit, findCrossing } from '../src/game/circuit';
 import { TEAMS } from '../src/game/roster';
 import { TrackLocation, TrackPoint } from '../src/game/track';
@@ -13,28 +13,32 @@ describe('the 26 circuits', () => {
     expect(new Set(CIRCUITS.map((e) => e.id)).size).toBe(26);
   });
 
-  for (const width of TRACK_WIDTH_ORDER) {
-    it(`builds a valid ${TRACK_WIDTHS[width].name} road on every circuit`, () => {
-      for (const event of CIRCUITS) {
-        const t = buildCircuit(event, width);
-        const label = `${event.venue} (${width})`;
-        expect(t.length, label).toBeGreaterThan(18000);
-        expect(t.length, label).toBeLessThan(33000);
-        for (let i = 0; i < t.n; i++) {
-          const hw = t.hw[i]!;
-          expect(hw, `${label} half width ${i}`).toBeGreaterThanOrEqual(CAR_MODEL.width * 1.5 - 0.5);
-          // The corner must be rounder than the road is wide, with room for the run-off inside it (the rule of Turbo Mayhem's tracks).
-          expect(Math.abs(t.kappa[i]!), `${label} bend ${i}`).toBeLessThanOrEqual(1 / (hw + MIN_SHOULDER + 8));
-          expect(t.shL[i]!, label).toBeGreaterThanOrEqual(MIN_SHOULDER - 0.5);
-          expect(t.shR[i]!, label).toBeGreaterThanOrEqual(MIN_SHOULDER - 0.5);
-        }
+  it('builds a valid extra wide road on every circuit: the one width there is', () => {
+    for (const event of CIRCUITS) {
+      const t = buildCircuit(event);
+      const label = event.venue;
+      expect(t.length, label).toBeGreaterThan(18000 * PACE);
+      expect(t.length, label).toBeLessThan(33000 * PACE);
+      let widest = 0;
+      const faults: string[] = [];
+      for (let i = 0; i < t.n; i++) {
+        const hw = t.hw[i]!;
+        widest = Math.max(widest, hw);
+        if (hw < CAR_MODEL.width * 1.5 - 0.5) faults.push(`half width ${i}`);
+        // The corner must be rounder than the road is wide, with room for the run-off inside it (the rule of Turbo Mayhem's tracks).
+        if (Math.abs(t.kappa[i]!) > 1 / (hw + MIN_SHOULDER + 8)) faults.push(`bend ${i}`);
+        if (t.shL[i]! < MIN_SHOULDER - 0.5 || t.shR[i]! < MIN_SHOULDER - 0.5) faults.push(`run-off ${i}`);
       }
-    });
-  }
+      expect(faults, label).toEqual([]);
+      // Five and a half cars across and a little more where the road swells: never one of the narrower roads of old.
+      expect(widest * 2, label).toBeGreaterThan(ROAD_WIDTH * 0.95);
+      expect(widest * 2, label).toBeLessThan(ROAD_WIDTH * 1.2);
+    }
+  });
 
   it('never crosses itself except at the Suzuka bridge, and keeps every road clear of the others', () => {
     for (const event of CIRCUITS) {
-      const t = buildCircuit(event, 'extra');
+      const t = buildCircuit(event);
       const pts = Array.from({ length: t.n }, (_, i) => ({ x: t.x[i]!, y: t.y[i]! }));
       const crossing = findCrossing(pts);
       expect(crossing !== null, event.venue).toBe(event.id === 'jp-1962');
@@ -43,9 +47,9 @@ describe('the 26 circuits', () => {
       for (let i = 0; i < t.n; i += 2) {
         for (let j = i + 1; j < t.n; j += 2) {
           const da = Math.min(t.s[j]! - t.s[i]!, t.length - (t.s[j]! - t.s[i]!));
-          if (da < 600) continue;
+          if (da < 600 * PACE) continue;
           if (t.bridge) {
-            const near = (s: number, b: number): boolean => Math.min(Math.abs(s - b), t.length - Math.abs(s - b)) < t.bridge!.half + 260;
+            const near = (s: number, b: number): boolean => Math.min(Math.abs(s - b), t.length - Math.abs(s - b)) < t.bridge!.half + 260 * PACE;
             if ((near(t.s[i]!, t.bridge.under) && near(t.s[j]!, t.bridge.over)) || (near(t.s[j]!, t.bridge.under) && near(t.s[i]!, t.bridge.over))) continue;
           }
           const d = Math.hypot(t.x[j]! - t.x[i]!, t.y[j]! - t.y[i]!);
@@ -59,7 +63,7 @@ describe('the 26 circuits', () => {
   it('puts all 22 cars on the road on a straight grid, with a pit lane beside the start straight', () => {
     const loc = new TrackLocation();
     for (const event of CIRCUITS) {
-      const t = buildCircuit(event, 'normal');
+      const t = buildCircuit(event);
       const label = event.venue;
       for (let k = 0; k < 22; k++) {
         const g = t.gridSlot(k);
@@ -109,7 +113,7 @@ describe('the 26 circuits', () => {
 
   it('dresses every circuit with grandstands, clear of the road, and the main one across from the pits', () => {
     for (const event of CIRCUITS) {
-      const t = buildCircuit(event, 'wide');
+      const t = buildCircuit(event);
       const stands = t.scenery.filter((s) => s.kind === 'stand');
       expect(stands.length, event.venue).toBeGreaterThanOrEqual(3);
       for (const s of stands) expect(t.clearance(s.x, s.y), event.venue).toBeGreaterThan(30);

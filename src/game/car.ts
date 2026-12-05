@@ -1,5 +1,5 @@
 import { clamp } from '../core/math';
-import { AERO, CAR_INERTIA, CAR_MODEL, DRAFT, ERS, TYRES, type Setup, type TyreId, type Weather } from './data';
+import { AERO, CAR_INERTIA, CAR_MODEL, DRAFT, ERS, LOOSE, PACE, TYRES, TYRE_TEMP, tempGrip, type Setup, type TyreId } from './data';
 import type { QualiState } from './qualifying';
 import type { Entry } from './roster';
 import { TrackLocation } from './track';
@@ -78,6 +78,8 @@ export interface Surface {
   roadGrip: number;
   offroadGrip: number;
   offroadDrag: number;
+  /** How wet the road is, from 0 (dry) to 1 (soaked): it cools the tyres, and a slick slides on it. */
+  wet: number;
 }
 
 export interface AIProfile {
@@ -98,9 +100,9 @@ export interface CarSetup {
 
 const YAW_RESPONSE = 14;
 const SLIP_PEAK = 0.15;
-const REVERSE_ACCEL = 330;
-const REVERSE_MAX = 190;
-const MAX_SPEED = 1500;
+const REVERSE_ACCEL = 330 * PACE;
+const REVERSE_MAX = 190 * PACE;
+const MAX_SPEED = 1500 * PACE;
 /** A car never falls below this share of its armour: it is damaged, not destroyed. */
 const MIN_HEALTH = 0.04;
 
@@ -141,6 +143,13 @@ export class Car {
   startTyre: TyreId;
   wear = 0;
   dirt = 0;
+  /** How warm the tyres are (see `TYRE_TEMP`) and the share of their grip that is left by it. */
+  temp: number = TYRE_TEMP.grid;
+  tempGrip = 1;
+  /** How loose the rear is, from 0 to 1: a slick on a wet road (see `LOOSE`). */
+  loose = 0;
+  /** The rear has just let go on a wet road, and the race has not told anybody yet. */
+  lostRear = false;
   hp: number;
   /** How much of the slipstream of the car ahead the car is in, from 0 to 1. */
   draft = 0;
@@ -250,18 +259,27 @@ export class Car {
     this.flash = 0.25;
   }
 
-  /** What the tyres, the damage, the weather and the wings leave of the car's grip, speed and acceleration (called every step before the car moves). */
-  refreshSpec(weather: Weather): void {
+  /**
+   * What the tyres, their temperature, the damage, the wet road and the wings leave of the car's grip, speed and acceleration (called
+   * every step before the car moves). `wet` is how wet the road is, from 0 to 1.
+   */
+  refreshSpec(wet: number): void {
     const t = TYRES[this.tyre];
     const damage = 1 - this.health;
-    const grip = t[weather === 'rain' ? 'rain' : 'dry'] * (1 - 0.27 * this.wear * this.wear) * (1 - 0.16 * this.dirt) * (1 - 0.14 * damage);
+    // A slick on a wet road is loose: it has little grip and the rear goes (see `integrate`). A wet tyre is not.
+    const loose = this.tyre === 'wet' ? 0 : wet;
+    this.loose = loose;
+    this.tempGrip = tempGrip(this.temp, wet);
+    const tyre = t.dry + (t.rain - t.dry) * wet;
+    const grip = tyre * this.tempGrip * (1 - 0.27 * this.wear * this.wear) * (1 - 0.16 * this.dirt) * (1 - 0.14 * damage);
     // Open wings (X mode) are quick in a straight line and give less grip, and less to brake with.
     const open = this.aero;
     this.spec.gripClosed = this.base.grip * grip;
     this.spec.grip = this.spec.gripClosed * (1 - AERO.xGrip * open);
     this.spec.topSpeed = this.base.topSpeed * (1 - 0.2 * damage ** 1.3) * (1 - 0.03 * this.wear) * (1 + AERO.xTop * open);
-    this.spec.accel = this.base.accel * (1 - 0.24 * damage);
-    this.spec.brake = this.base.brake * (1 - 0.06 * this.wear) * (1 - 0.08 * damage) * (1 - AERO.xBrake * open);
+    // Cold tyres, and slicks on a wet road, pull away and stop worse.
+    this.spec.accel = this.base.accel * (1 - 0.24 * damage) * (0.7 + 0.3 * this.tempGrip) * (1 - (1 - LOOSE.accel) * loose);
+    this.spec.brake = this.base.brake * (1 - 0.06 * this.wear) * (1 - 0.08 * damage) * (1 - AERO.xBrake * open) * (0.55 + 0.45 * this.tempGrip) * (1 - (1 - LOOSE.brake) * loose);
     this.spec.steer = this.base.steer * (1 - 0.05 * damage);
   }
 
@@ -273,11 +291,12 @@ export class Car {
     this.w = dir * rate * 0.66;
   }
 
-  /** Fits new tyres (of the chosen kind), mends the car and charges its battery. */
-  service(tyre: TyreId): void {
+  /** Fits new tyres (of the chosen kind, at this temperature), mends the car and charges its battery. */
+  service(tyre: TyreId, temp: number): void {
     this.tyre = tyre;
     this.wear = 0;
     this.dirt = 0;
+    this.temp = temp;
     this.hp = this.base.maxHp;
     this.ers = 1;
     this.pitTyreChosen = false;
@@ -311,6 +330,7 @@ export class Car {
     this.pa = this.angle;
 
     const spec = this.spec;
+    const loose = this.loose;
     const onRoad = this.loc.dist <= this.loc.hw + 3;
     this.offroad = !onRoad;
     const surfGrip = onRoad ? surf.roadGrip : surf.offroadGrip;
@@ -337,10 +357,11 @@ export class Car {
       wDes = this.spinDir * this.spinRate * Math.min(1, this.spin / 0.35);
     } else {
       // Braking uses up some of the tyres' grip and so leaves less for turning (here a little; the sideways force below loses 30%).
-      const braking = brake > 0 && vf > 15 ? brake : 0;
-      const gripLimit = spec.grip * surfGrip * 0.92 * (1 - TUNING.brakeYaw * braking);
-      const wMax = Math.min(maxTurnRate(spec), Math.max((vAbs * spec.steer) / TUNING.turnRadius, TUNING.minTurnRate), gripLimit / Math.max(vAbs, 90));
-      wDes = steer * wMax * clamp(vAbs / 45, 0, 1) * (vf < 0 ? -1 : 1);
+      // On a wet road a slick can be turned further than it can hold: it is not kept to what the grip allows, and slides.
+      const braking = brake > 0 && vf > 15 * PACE ? brake : 0;
+      const gripLimit = spec.grip * surfGrip * 0.92 * (1 + LOOSE.yaw * loose) * (1 - TUNING.brakeYaw * braking);
+      const wMax = Math.min(maxTurnRate(spec), Math.max((vAbs * spec.steer) / TUNING.turnRadius, TUNING.minTurnRate), gripLimit / Math.max(vAbs, 90 * PACE));
+      wDes = steer * wMax * clamp(vAbs / (45 * PACE), 0, 1) * (vf < 0 ? -1 : 1);
     }
     const response = YAW_RESPONSE * (0.55 + 0.45 * surfGrip);
     this.w += (wDes - this.w) * Math.min(1, response * dt);
@@ -358,11 +379,11 @@ export class Car {
     const vmax = spec.topSpeed * (1 + DRAFT.top * this.draft) * (1 + (this.overtake ? ERS.overtakeTop : ERS.top) * push);
     let a = 0;
     if (throttle > 0) {
-      a = vf < -5 ? spec.brake * 0.8 * throttle : spec.accel * (1 + DRAFT.accel * this.draft) * (1 + (this.overtake ? ERS.overtakeAccel : ERS.accel) * push) * throttle * clamp(1 - vf / vmax, -0.6, 1);
+      a = vf < -5 * PACE ? spec.brake * 0.8 * throttle : spec.accel * (1 + DRAFT.accel * this.draft) * (1 + (this.overtake ? ERS.overtakeAccel : ERS.accel) * push) * throttle * clamp(1 - vf / vmax, -0.6, 1);
     }
     let brakeEffect = 0;
     if (brake > 0) {
-      if (vf > 15) {
+      if (vf > 15 * PACE) {
         vf = Math.max(0, vf - spec.brake * brake * (0.55 + 0.45 * surfGrip) * dt);
         brakeEffect = brake;
       } else if (vf > -REVERSE_MAX) {
@@ -370,25 +391,43 @@ export class Car {
       }
     }
     if (throttle <= 0 && brake <= 0) {
-      const decel = Math.min(Math.abs(vf), (60 + 0.25 * Math.abs(vf)) * dt);
+      const decel = Math.min(Math.abs(vf), (60 * PACE + 0.25 * Math.abs(vf)) * dt);
       vf -= Math.sign(vf) * decel;
     }
     a -= extraDrag * vf;
     vf += a * dt;
     if (spinning) vf *= Math.exp(-1.2 * dt);
 
-    const aMax = spec.grip * surfGrip * (spinning ? 0.4 : 1) * (1 - 0.3 * brakeEffect);
-    const vlong = Math.max(Math.abs(vf), 60);
+    let aMax = spec.grip * surfGrip * (spinning ? 0.4 : 1) * (1 - 0.3 * brakeEffect);
+    // On a wet road, pulling away uses up the grip a corner needs (the friction circle): a slick that gets on the throttle in a bend slides.
+    if (loose > 0 && throttle > 0) {
+      const drive = clamp(Math.abs(a) / Math.max(1, spec.grip * surfGrip), 0, 0.95);
+      aMax *= 1 - loose * LOOSE.power * (1 - Math.sqrt(1 - drive * drive));
+    }
+    const vlong = Math.max(Math.abs(vf), 60 * PACE);
     const beta = Math.atan2(vr, vlong);
+    // Once a tyre slides past its peak it holds less, and a slick on a wet road much less: the slide runs away.
     const overSlip = clamp((Math.abs(beta) - 1.2 * SLIP_PEAK) / SLIP_PEAK, 0, 1);
-    vr += -aMax * (1 - 0.06 * overSlip) * Math.tanh(beta / SLIP_PEAK) * dt;
-    if (Math.abs(vf) < 30) vr *= Math.exp(-6 * dt);
+    const sideForce = aMax * Math.tanh(beta / SLIP_PEAK);
+    vr += -sideForce * (1 - (0.06 + LOOSE.snap * loose) * overSlip) * dt;
+    if (Math.abs(vf) < 30 * PACE) vr *= Math.exp(-6 * dt);
+
+    // The rear lets go: the car swings round, whatever the driver does, and has a moment to get itself back before it can go again. A
+    // person loses the car completely; a computer driver catches it, and is only thrown about for a moment.
+    if (loose > 0.25 && !spinning && this.slick <= 0 && vlong > 100 * PACE && Math.abs(beta) > (LOOSE.spin / (0.5 + 0.5 * loose)) * (this.human ? 1 : LOOSE.skill)) {
+      const dir: 1 | -1 = (Math.abs(this.w) > 0.2 ? Math.sign(this.w) : -Math.sign(beta)) > 0 ? 1 : -1;
+      this.startSpin(dir, LOOSE.time * (this.human ? 1 : 0.6), LOOSE.rate * (this.human ? 1 : 0.8));
+      this.slick = LOOSE.immune;
+      this.lostRear = true;
+    }
 
     this.slip = beta;
-    this.skid = Math.abs(vf) > 110 ? clamp((Math.abs(beta) - 0.1) / 0.18, 0, 1) : 0;
-    if (brakeEffect > 0.85 && Math.abs(vf) > 220) this.skid = Math.max(this.skid, 0.6);
+    this.skid = Math.abs(vf) > 110 * PACE ? clamp((Math.abs(beta) - 0.1) / 0.18, 0, 1) : 0;
+    if (brakeEffect > 0.85 && Math.abs(vf) > 220 * PACE) this.skid = Math.max(this.skid, 0.6);
     this.slide = this.skid > 0.25 ? this.slide + dt : Math.max(0, this.slide - dt * 2);
-    this.braking = brake > 0.2 && vf > 30 ? this.braking + dt : 0;
+    this.braking = brake > 0.2 && vf > 30 * PACE ? this.braking + dt : 0;
+
+    this.warm(dt, surf.wet, Math.abs(vf) / this.base.topSpeed, (Math.abs(sideForce) / this.base.grip), beta, brakeEffect, throttle);
 
     this.vx = vf * c - vr * s;
     this.vy = vf * s + vr * c;
@@ -401,5 +440,26 @@ export class Car {
 
     this.x += this.vx * dt;
     this.y += this.vy * dt;
+  }
+
+  /**
+   * The temperature of the tyres: what the car asks of them heats them (the sideways force of a corner, the slide, the brakes, pulling
+   * away, and just rolling, more the faster it goes), and the air cools them, the more the faster the car goes, and a wet road more.
+   * `fast` is the speed as a share of the top speed and `side` the sideways force as a share of the grip of a new set.
+   */
+  private warm(dt: number, wet: number, fast: number, side: number, beta: number, braking: number, throttle: number): void {
+    const T = TYRE_TEMP;
+    const sf = clamp(fast, 0, 1.2);
+    const slide = clamp((Math.abs(beta) - 0.05) / 0.2, 0, 1);
+    // The heat of a corner goes with the square of the force: a hard corner heats a tyre far more than a gentle one.
+    const lateral = Math.min(1.2, side);
+    const heat =
+      T.heatLat * lateral * lateral * (0.25 + 0.75 * sf) +
+      T.heatSlide * slide * (0.3 + 0.7 * sf) +
+      T.heatBrake * braking * sf +
+      T.heatDrive * throttle * (1 - Math.min(1, sf)) +
+      T.heatRoll * sf * sf;
+    const cool = T.coolBase + T.coolAir * sf + T.coolWet * wet;
+    this.temp = clamp(this.temp + (heat - cool * (this.temp - T.ambient)) * dt, 0, T.max);
   }
 }

@@ -9,6 +9,7 @@
  * glows go on top of it.
  */
 import { clamp, wrapAngle } from '../core/math';
+import { PACE } from '../game/data';
 import type { Race } from '../game/race';
 import { TrackPoint, type Track } from '../game/track';
 import type { Effects } from './effects';
@@ -136,7 +137,7 @@ export class NightLayer {
     const ox = f.w / 2 + f.shakeX;
     const oy = f.h / 2 + f.shakeY;
     const near = (x: number, y: number, m: number): boolean => x > view.x0 - m && x < view.x1 + m && y > view.y0 - m && y < view.y1 + m;
-    const rain = race.weather === 'rain';
+    const rain = race.wetness > 0.35;
 
     // The cars first: they are what the dark is for.
     for (const car of race.cars) {
@@ -149,7 +150,7 @@ export class NightLayer {
       const a = car.pa + wrapAngle(car.angle - car.pa) * alpha;
       const c = Math.cos(a);
       const s = Math.sin(a);
-      const fast = clamp(car.speed / 650, 0, 1);
+      const fast = clamp(car.speed / (650 * PACE), 0, 1);
       const len = (car.human ? 430 + 380 * fast : 280 + 220 * fast) * scale;
       const nose = car.spec.length * 0.42 * scale;
       this.add(CONE, x + c * nose, y + s * nose, a, len, len * 0.55, car.human ? 1 : 0.8, '');

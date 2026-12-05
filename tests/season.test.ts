@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CALENDAR, CIRCUITS } from '../src/game/calendar';
 import { ROUNDS, decodeSeason, driverStandings, newSeason, nextRound, recordRound, seasonOver, teamStandings } from '../src/game/championship';
-import { POINTS_TABLE } from '../src/game/data';
+import { POINTS_TABLE, SHOWER } from '../src/game/data';
 import { GRID, TEAMS, entryFor } from '../src/game/roster';
 import { DEFAULT_RACE, cleanRace, conditionsFor, gridOrder } from '../src/game/session';
 
@@ -33,17 +33,51 @@ describe('the conditions of a race', () => {
     expect(['MNZ', 'MCO', 'SPA', 'MEL'].some(night)).toBe(false);
     const spa = CIRCUITS.find((e) => e.code === 'SPA')!;
     expect(conditionsFor(spa, { time: 'auto', weather: 'auto' }, 5)).toEqual(conditionsFor(spa, { time: 'auto', weather: 'auto' }, 5));
-    expect(conditionsFor(spa, { time: 'night', weather: 'rain' }, 5)).toEqual({ night: true, weather: 'rain' });
+    expect(conditionsFor(spa, { time: 'night', weather: 'rain' }, 5)).toEqual({ night: true, weather: 'rain', shower: null });
     let wet = 0;
     for (let seed = 0; seed < 400; seed++) if (conditionsFor(spa, { time: 'auto', weather: 'auto' }, seed).weather === 'rain') wet++;
     expect(wet / 400).toBeGreaterThan(0.28);
     expect(wet / 400).toBeLessThan(0.48);
   });
 
+  it('gives a dry race that was left to chance a shower now and then, in the middle of it: not likely, and never to a race set to dry or to rain', () => {
+    const spa = CIRCUITS.find((e) => e.code === 'SPA')!;
+    const yas = CIRCUITS.find((e) => e.code === 'YAS')!;
+    const share = (e: typeof spa): number => {
+      let dry = 0;
+      let showers = 0;
+      for (let seed = 0; seed < 3000; seed++) {
+        const c = conditionsFor(e, { time: 'auto', weather: 'auto' }, seed);
+        if (c.weather !== 'dry') {
+          expect(c.shower, 'a race that starts in the rain has no shower to come').toBeNull();
+          continue;
+        }
+        dry++;
+        if (c.shower === null) continue;
+        showers++;
+        expect(c.shower).toBeGreaterThanOrEqual(SHOWER.from);
+        expect(c.shower).toBeLessThanOrEqual(SHOWER.to);
+        expect(conditionsFor(e, { time: 'auto', weather: 'auto' }, seed).shower).toBe(c.shower);
+      }
+      return showers / dry;
+    };
+    // A few races in a hundred where it hardly ever rains, one in six or so where it does: never more than SHOWER.max.
+    expect(share(yas)).toBeGreaterThan(0.02);
+    expect(share(yas)).toBeLessThan(0.09);
+    expect(share(spa)).toBeGreaterThan(0.09);
+    expect(share(spa)).toBeLessThanOrEqual(SHOWER.max + 0.02);
+    for (let seed = 0; seed < 500; seed++) {
+      expect(conditionsFor(spa, { time: 'auto', weather: 'dry' }, seed).shower).toBeNull();
+      expect(conditionsFor(spa, { time: 'auto', weather: 'rain' }, seed).shower).toBeNull();
+    }
+  });
+
   it('turns anything that is not a choice into the usual one', () => {
     expect(cleanRace({ driver: 'XXX', laps: 99, difficulty: 'nope', width: 3, time: 1, weather: 'snow', setup: { tyre: 'ice', wing: 7, spring: -1 } })).toEqual(DEFAULT_RACE);
     expect(cleanRace(null)).toEqual(DEFAULT_RACE);
     expect(cleanRace({ ...DEFAULT_RACE, driver: 'NOR', laps: 5, weather: 'rain' })).toMatchObject({ driver: 'NOR', laps: 5, weather: 'rain' });
+    // The setting of the width that was once there is simply gone: there is one road.
+    expect(cleanRace({ ...DEFAULT_RACE, width: 'normal' })).not.toHaveProperty('width');
   });
 });
 

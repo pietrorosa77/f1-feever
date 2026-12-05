@@ -5,7 +5,7 @@ import { QualityGovernor } from '../core/governor';
 import { Haptics, type RumblePad } from '../core/haptics';
 import { Input, type Action } from '../core/input';
 import { THEME_SONG, loadSong } from '../core/musicData';
-import { loadSeason, loadSettings, loadSetup, saveSeason, saveSettings, type Settings } from '../core/storage';
+import { loadSeason, loadSettings, saveSeason, saveSettings, type Settings } from '../core/storage';
 import { TouchInput, touchLayout, touchWanted, type TapButton, type TouchLayout } from '../core/touch';
 import { CALENDAR, CIRCUITS, type Event } from '../game/calendar';
 import { buildCircuit } from '../game/circuit';
@@ -59,9 +59,10 @@ export class App implements AppApi {
   private readonly audio = new AudioEngine();
   private cfg: Settings = loadSettings();
   private readonly query = new URLSearchParams(window.location.search);
-  /** `?night` in the address puts every race at night, and `?rain` makes it rain: links to try them with, or to show them. */
+  /** `?night` in the address puts every race at night, `?rain` makes it rain, and `?shower` gives a dry race a shower soon after the start: links to try them with, or to show them. */
   private readonly nightInAddress = this.query.has('night');
   private readonly rainInAddress = this.query.has('rain');
+  private readonly showerInAddress = this.query.has('shower');
   /** `?touch` in the address plays by touch, whatever the setting says: a link to try it with on a computer. */
   private readonly touchInAddress = this.query.has('touch');
   /** `?mute` keeps the page silent without touching what is saved: for showing the game, and for testing it. */
@@ -439,10 +440,12 @@ export class App implements AppApi {
     return { round, event, conditions: this.conditions(event, season.settings, roundSeed(season.seed, round)), settings: season.settings };
   }
 
-  /** The light and the weather of a race, with what the address says on top: `?night` and `?rain`. */
+  /** The light and the weather of a race, with what the address says on top: `?night`, `?rain` and `?shower`. */
   private conditions(event: Event, settings: RaceSettings, seed: number): Conditions {
     const c = conditionsFor(event, settings, seed);
-    return { night: c.night || this.nightInAddress, weather: this.rainInAddress ? 'rain' : c.weather };
+    const weather = this.rainInAddress ? 'rain' : c.weather;
+    const shower = weather === 'rain' ? null : this.showerInAddress ? 0.1 : c.shower;
+    return { night: c.night || this.nightInAddress, weather, shower };
   }
 
   setSeasonSetup(setup: Setup): void {
@@ -592,7 +595,7 @@ export class App implements AppApi {
   private startRace(): void {
     const c = this.current;
     if (!c) return;
-    const track = buildCircuit(c.event, c.settings.width);
+    const track = buildCircuit(c.event);
     this.disposeView();
     const session = c.settings.qualifying === 'full' && !c.grid;
     const race = session
@@ -742,9 +745,9 @@ export class App implements AppApi {
     this.disposeView();
     const seed = randomSeed();
     const event = CIRCUITS[seed % CIRCUITS.length]!;
-    const settings: RaceSettings = { ...DEFAULT_RACE, setup: { ...DEFAULT_RACE.setup }, laps: 2, difficulty: 'sport', width: loadSetup().race.width };
+    const settings: RaceSettings = { ...DEFAULT_RACE, setup: { ...DEFAULT_RACE.setup }, laps: 2, difficulty: 'sport' };
     const conditions = this.conditions(event, settings, seed);
-    const race = createRace(buildCircuit(event, settings.width), settings, conditions, seed, { attract: true });
+    const race = createRace(buildCircuit(event), settings, conditions, seed, { attract: true });
     this.view = new RaceView(race, {
       audio: null,
       hud: false,

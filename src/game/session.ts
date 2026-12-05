@@ -1,7 +1,8 @@
 import { Rng, hashInts } from '../core/rng';
+import { lerp } from '../core/math';
 import type { AIProfile, CarSetup } from './car';
 import type { Event } from './calendar';
-import { DEFAULT_SETUP, DIFFICULTY_ORDER, LAP_CHOICES, TRACK_WIDTH_ORDER, type Difficulty, type Setup, type TrackWidth, type TyreId, type Weather } from './data';
+import { DEFAULT_SETUP, DIFFICULTY_ORDER, LAP_CHOICES, SHOWER, type Difficulty, type Setup, type TyreId, type Weather } from './data';
 import { Race } from './race';
 import { GRID, entryFor, type Entry } from './roster';
 import type { Track } from './track';
@@ -13,7 +14,6 @@ export interface RaceSettings {
   setup: Setup;
   laps: number;
   difficulty: Difficulty;
-  width: TrackWidth;
   /** `auto` runs the race as the real one is run (the night races at night, the weather as the circuit's weather goes). */
   time: 'auto' | 'day' | 'night';
   weather: 'auto' | 'dry' | 'rain';
@@ -26,7 +26,6 @@ export const DEFAULT_RACE: RaceSettings = {
   setup: { ...DEFAULT_SETUP },
   laps: 3,
   difficulty: 'sport',
-  width: 'normal',
   time: 'auto',
   weather: 'auto',
   qualifying: 'full',
@@ -47,7 +46,6 @@ export function cleanRace(value: unknown): RaceSettings {
     setup: { tyre: tyre === 'soft' || tyre === 'medium' || tyre === 'hard' || tyre === 'wet' ? tyre : 'medium', wing: level(setup?.wing), spring: level(setup?.spring) },
     laps: typeof v.laps === 'number' && (LAP_CHOICES as readonly number[]).includes(v.laps) ? v.laps : DEFAULT_RACE.laps,
     difficulty: v.difficulty !== undefined && DIFFICULTY_ORDER.includes(v.difficulty) ? v.difficulty : DEFAULT_RACE.difficulty,
-    width: v.width !== undefined && TRACK_WIDTH_ORDER.includes(v.width) ? v.width : DEFAULT_RACE.width,
     time: v.time === 'day' || v.time === 'night' || v.time === 'auto' ? v.time : 'auto',
     weather: v.weather === 'dry' || v.weather === 'rain' || v.weather === 'auto' ? v.weather : 'auto',
     qualifying: v.qualifying === 'skip' || v.qualifying === 'full' ? v.qualifying : DEFAULT_RACE.qualifying,
@@ -57,13 +55,27 @@ export function cleanRace(value: unknown): RaceSettings {
 export interface Conditions {
   night: boolean;
   weather: Weather;
+  /** The share of the race (from 0 to 1) at which a shower comes to a dry race, or null for none. */
+  shower: number | null;
 }
 
-/** The light and the weather of a race. `seed` decides the rain of a race left to chance, so the same race always has the same weather. */
+/**
+ * The light and the weather of a race. `seed` decides the rain of a race left to chance, so the same race always has the same weather.
+ * A race left to chance that starts dry may also get a shower in the middle of it: not likely (a few races in a hundred, more where it
+ * rains more), and it comes when the leader has done between a fifth and two thirds of the distance. A race set to dry never does.
+ */
 export function conditionsFor(event: Event, settings: Pick<RaceSettings, 'time' | 'weather'>, seed: number): Conditions {
   const night = settings.time === 'auto' ? event.night : settings.time === 'night';
   const weather: Weather = settings.weather === 'auto' ? (new Rng(hashInts(seed, 0x7a1)).next() < event.rain ? 'rain' : 'dry') : settings.weather;
-  return { night, weather };
+  let shower: number | null = null;
+  if (settings.weather === 'auto' && weather === 'dry') {
+    const rng = new Rng(hashInts(seed, 0x5b0e));
+    const chance = Math.min(SHOWER.max, SHOWER.chance + SHOWER.perRain * event.rain);
+    const roll = rng.next();
+    const when = rng.next();
+    if (roll < chance) shower = lerp(SHOWER.from, SHOWER.to, when);
+  }
+  return { night, weather, shower };
 }
 
 /** The seed of a round of the championship, or of a single race. */
@@ -117,7 +129,7 @@ function carSetups(settings: RaceSettings, conditions: Conditions, seed: number,
 export function createRace(track: Track, settings: RaceSettings, conditions: Conditions, seed: number, opts: RaceOptions = {}): Race {
   const setups = carSetups(settings, conditions, seed, opts.attract ?? false);
   const grid = opts.grid ? [...opts.grid] : gridOrder(seed, conditions.weather === 'rain');
-  return new Race({ track, laps: settings.laps, setups, grid, seed, difficulty: settings.difficulty, weather: conditions.weather, assist: opts.assist ?? false, spills: opts.spills });
+  return new Race({ track, laps: settings.laps, setups, grid, seed, difficulty: settings.difficulty, weather: conditions.weather, shower: conditions.shower, assist: opts.assist ?? false, spills: opts.spills });
 }
 
 /** The qualifying session before a race: every car in its box in the pit lane, a few minutes to set a lap, and the grid of the race is the result. */

@@ -1,7 +1,7 @@
 import { clamp } from '../core/math';
 import type { ControlLabels } from '../core/controls';
 import type { Car } from '../game/car';
-import { KMH, STOP_PENALTY, TYRES, TYRE_ORDER, type TyreId } from '../game/data';
+import { KMH, PACE, STOP_PENALTY, TYRES, TYRE_ORDER, TYRE_TEMP, tempGrip, type TyreId } from '../game/data';
 import type { HazardKind } from '../game/hazards';
 import { PIT_LIMIT, type Race } from '../game/race';
 import type { TrackView } from './trackView';
@@ -72,7 +72,7 @@ export const RAIN_COLOR = '#8cc8ff';
 export const PURPLE = '#d28bff';
 export const BOOST_COLOR = '#59e0ff';
 /** How tall the speedometer panel is, in HUD units. */
-export const DASH_HEIGHT = 154;
+export const DASH_HEIGHT = 176;
 
 export function ordinal(n: number): string {
   const v = n % 100;
@@ -104,7 +104,7 @@ export function formatGap(car: Car, leader: Car, length: number): string {
     const n = Math.floor(d / length);
     return `+${n} LAP${n > 1 ? 'S' : ''}`;
   }
-  return `+${(d / Math.max(220, car.speed)).toFixed(1)}s`;
+  return `+${(d / Math.max(220 * PACE, car.speed)).toFixed(1)}s`;
 }
 
 export function panel(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number, alpha = 0.55): void {
@@ -168,10 +168,10 @@ export function drawHud(ctx: CanvasRenderingContext2D, W: number, H: number, s: 
 
   drawConditions(ctx, W, k, s);
   if (t) {
-    drawDash(ctx, H, k, focus, { x: t.speedoX, bottom: t.speedoBottom });
+    drawDash(ctx, H, k, focus, s.race.wetness, { x: t.speedoX, bottom: t.speedoBottom });
     drawBadges(ctx, H, k, s, { x: t.speedoX, bottom: t.speedoBottom });
   } else {
-    drawDash(ctx, H, k, focus);
+    drawDash(ctx, H, k, focus, s.race.wetness);
     drawBadges(ctx, H, k, s);
     if (race.track.pit) drawPitPanel(ctx, W, H, k, s);
   }
@@ -217,7 +217,7 @@ function drawPosition(ctx: CanvasRenderingContext2D, k: number, s: HudState): vo
 
 /** The sky and the light of the race, and the lap limiter when the car is in the pit lane. */
 function drawConditions(ctx: CanvasRenderingContext2D, W: number, k: number, s: HudState): void {
-  const wet = s.race.weather === 'rain';
+  const wet = s.race.rain > 0.05;
   const items: { color: string; draw: (cx: number, cy: number) => void; label: string }[] = [];
   items.push({ label: s.venue.code, color: '#ffffff', draw: () => undefined });
   if (wet) items.push({ label: 'RAIN', color: RAIN_COLOR, draw: (cx, cy) => drawCloud(ctx, cx, cy, 7 * k) });
@@ -391,7 +391,7 @@ function hazardAhead(race: Race, car: Car): { kind: HazardKind; ahead: number } 
   let best: { kind: HazardKind; ahead: number } | null = null;
   for (const h of race.hazards.list) {
     const ahead = (((h.s - car.loc.s) % L) + L) % L;
-    if (ahead < 40 || ahead > 1100 || Math.abs(h.lat - car.loc.lateral) > h.r + car.spec.width * 1.4) continue;
+    if (ahead < 40 || ahead > 1100 * PACE || Math.abs(h.lat - car.loc.lateral) > h.r + car.spec.width * 1.4) continue;
     if (!best || ahead < best.ahead) best = { kind: h.kind, ahead };
   }
   return best;
@@ -406,16 +406,33 @@ function drawBadges(ctx: CanvasRenderingContext2D, H: number, k: number, s: HudS
   const pills: { label: string; fill: string; ink: string; blink?: boolean }[] = [];
   const hazard = hazardAhead(race, car);
   if (hazard) {
-    const near = hazard.ahead < 420;
+    const near = hazard.ahead < 420 * PACE;
     pills.push({ label: `${hazard.kind === 'oil' ? 'OIL' : 'DEBRIS'} AHEAD`, fill: near ? 'rgba(255,90,70,0.95)' : 'rgba(255,170,40,0.92)', ink: near ? '#2a0505' : '#2a1700', blink: near });
   }
   if (car.overtake && car.pitStage === 'none') pills.push({ label: 'OVERTAKE MODE', fill: 'rgba(214,120,255,0.95)', ink: '#2a0733' });
   else if (car.boost > 0.3 && car.pitStage === 'none') pills.push({ label: 'BOOST', fill: 'rgba(89,224,255,0.92)', ink: '#04202a' });
   if (s.autoBrake) pills.push({ label: 'AUTO-BRAKE', fill: 'rgba(255,170,40,0.92)', ink: '#2a1700' });
   if (car.draft > 0.25 && car.pitStage === 'none') pills.push({ label: 'SLIPSTREAM', fill: 'rgba(89,224,255,0.92)', ink: '#04202a' });
-  const wet = race.weather === 'rain';
-  if (car.pitStage === 'none' && ((wet && car.tyre !== 'wet') || (!wet && car.tyre === 'wet'))) {
-    pills.push({ label: wet ? 'SLICKS IN THE RAIN' : 'WETS ON A DRY ROAD', fill: 'rgba(255,90,90,0.92)', ink: '#2a0505' });
+  const slicks = car.tyre !== 'wet' && race.wetness > 0.3;
+  if (car.pitStage === 'none' && (slicks || (car.tyre === 'wet' && race.wetness < 0.2))) {
+    pills.push({ label: slicks ? 'SLICKS IN THE RAIN' : 'WETS ON A DRY ROAD', fill: 'rgba(255,90,90,0.92)', ink: '#2a0505', blink: slicks && car.loose > 0.6 });
+  } else if (race.kind === 'race' && car.pitStage === 'none' && car.tyre !== 'wet' && race.rain > 0.02 && race.wetness <= 0.3) {
+    // The first drops: the road is not wet yet, and there is time to stop for wets.
+    pills.push({ label: 'RAIN COMING  -  WET TYRES?', fill: 'rgba(120,190,255,0.95)', ink: '#04202a', blink: true });
+  }
+  // The tyres are only as good as they are warm: the out lap of a session is for warming them, and they can be too hot as well.
+  if (car.pitStage === 'none' && race.phase === 'running') {
+    const heat = tyreHeat(car, race.wetness);
+    const outLap = race.kind === 'qualifying' && !!car.quali && car.quali.lapStart < 0;
+    if (heat.state === 'cold') {
+      // On the out lap of a session the coaching is always there; in a race only when the cold costs something that is felt.
+      if (outLap) pills.push({ label: 'WARM THE TYRES: SWING LEFT AND RIGHT, BRAKE HARD', fill: 'rgba(120,190,255,0.95)', ink: '#04202a', blink: true });
+      else if (heat.loss >= 7) pills.push({ label: `COLD TYRES  -${heat.loss}% GRIP`, fill: 'rgba(255,170,40,0.92)', ink: '#2a1700' });
+    } else if (heat.state === 'hot') {
+      if (heat.loss >= 5) pills.push({ label: `TYRES TOO HOT  -${heat.loss}% GRIP`, fill: 'rgba(255,120,80,0.92)', ink: '#2a0505' });
+    } else if (outLap) {
+      pills.push({ label: 'TYRES READY  -  GO FOR THE LAP', fill: 'rgba(125,255,154,0.92)', ink: '#04200c' });
+    }
   }
   // Late in a race, a stop that is still to be made: the time it costs not to.
   const late = car.progress / (race.laps * race.track.length) > 0.55;
@@ -456,13 +473,13 @@ export function drawTyre(ctx: CanvasRenderingContext2D, id: TyreId, cx: number, 
 
 /** The gear of a car at this speed: a number from 1 to 8 (an arcade car has no gearbox, but a car in the pits looks silly without one). */
 function gearOf(car: Car): string {
-  if (car.speed < 12) return 'N';
+  if (car.speed < 12 * PACE) return 'N';
   const along = car.vx * Math.cos(car.angle) + car.vy * Math.sin(car.angle);
-  if (along < -6) return 'R';
+  if (along < -6 * PACE) return 'R';
   return String(clamp(1 + Math.floor((car.speed / Math.max(1, car.spec.topSpeed)) * 7.4), 1, 8));
 }
 
-function drawDash(ctx: CanvasRenderingContext2D, H: number, k: number, car: Car, at?: { x: number; bottom: number }): void {
+function drawDash(ctx: CanvasRenderingContext2D, H: number, k: number, car: Car, wet: number, at?: { x: number; bottom: number }): void {
   const w = 252 * k;
   const h = DASH_HEIGHT * k;
   const x = at ? at.x : 16 * k;
@@ -483,26 +500,69 @@ function drawDash(ctx: CanvasRenderingContext2D, H: number, k: number, car: Car,
   text(ctx, `${TYRES[car.tyre].name.toUpperCase()} TYRES`, bx, y + 72 * k, 11 * k, 'rgba(255,255,255,0.6)');
   text(ctx, `${Math.round(life * 100)}%`, bx + bw, y + 72 * k, 12 * k, 'rgba(255,255,255,0.85)', 'right', '700', false);
 
+  // How warm the tyres are: they only grip in the green, and a car on cold ones slides.
+  const tyre = tyreHeat(car, wet);
+  text(ctx, 'TYRE TEMP', bx, y + 100 * k, 11 * k, 'rgba(255,255,255,0.6)');
+  text(ctx, tyre.label, bx + bw, y + 100 * k, 11.5 * k, tyre.color, 'right', '800', false);
+  drawTempGauge(ctx, bx, y + 105 * k, bw, 8 * k, k, car.temp, wet);
+
   const ratio = car.health;
-  bar(ctx, x + 14 * k, y + 108 * k, w - 28 * k, 10 * k, ratio, `hsl(${120 * ratio}, 85%, ${ratio < 0.3 ? 52 : 46}%)`);
-  text(ctx, 'CHASSIS', x + 14 * k, y + 104 * k, 11 * k, 'rgba(255,255,255,0.6)');
-  text(ctx, `${Math.ceil(ratio * 100)}%`, x + w - 14 * k, y + 104 * k, 12 * k, 'rgba(255,255,255,0.85)', 'right', '700', false);
+  bar(ctx, x + 14 * k, y + 130 * k, w - 28 * k, 10 * k, ratio, `hsl(${120 * ratio}, 85%, ${ratio < 0.3 ? 52 : 46}%)`);
+  text(ctx, 'CHASSIS', x + 14 * k, y + 126 * k, 11 * k, 'rgba(255,255,255,0.6)');
+  text(ctx, `${Math.ceil(ratio * 100)}%`, x + w - 14 * k, y + 126 * k, 12 * k, 'rgba(255,255,255,0.85)', 'right', '700', false);
 
   // The battery that the boost draws on, and the state of the wings: X (open, low drag, for the straights) or Z (shut, high downforce).
   const ers = clamp(car.ers, 0, 1);
   const hot = car.overtake ? '#d68cff' : BOOST_COLOR;
   const chipW = 38 * k;
   const barW = w - 28 * k - chipW - 8 * k;
-  text(ctx, car.overtake ? 'OVERTAKE MODE' : 'BATTERY', x + 14 * k, y + 130 * k, 11 * k, car.overtake ? hot : 'rgba(255,255,255,0.6)');
-  text(ctx, `${Math.round(ers * 100)}%`, x + 14 * k + barW, y + 130 * k, 12 * k, 'rgba(255,255,255,0.85)', 'right', '700', false);
-  bar(ctx, x + 14 * k, y + 136 * k, barW, 10 * k, ers, ers < 0.15 ? '#ff5a4a' : hot);
+  text(ctx, car.overtake ? 'OVERTAKE MODE' : 'BATTERY', x + 14 * k, y + 156 * k, 11 * k, car.overtake ? hot : 'rgba(255,255,255,0.6)');
+  text(ctx, `${Math.round(ers * 100)}%`, x + 14 * k + barW, y + 156 * k, 12 * k, 'rgba(255,255,255,0.85)', 'right', '700', false);
+  bar(ctx, x + 14 * k, y + 162 * k, barW, 10 * k, ers, ers < 0.15 ? '#ff5a4a' : hot);
   const open = car.aero > 0.5;
   const cx = x + w - 14 * k - chipW;
   ctx.fillStyle = open ? 'rgba(89,224,255,0.95)' : 'rgba(255,255,255,0.16)';
   ctx.beginPath();
-  ctx.roundRect(cx, y + 124 * k, chipW, 24 * k, 8 * k);
+  ctx.roundRect(cx, y + 150 * k, chipW, 24 * k, 8 * k);
   ctx.fill();
-  text(ctx, open ? 'X' : 'Z', cx + chipW / 2, y + 142 * k, 16 * k, open ? '#04202a' : 'rgba(255,255,255,0.8)', 'center', '900');
+  text(ctx, open ? 'X' : 'Z', cx + chipW / 2, y + 168 * k, 16 * k, open ? '#04202a' : 'rgba(255,255,255,0.8)', 'center', '900');
+}
+
+/** What the tyres' temperature is doing to the grip of a car: `cold`, `hot` or `ready`, the share of grip that is lost, and the words and colour for the dash. */
+export function tyreHeat(car: Car, wet: number): { state: 'cold' | 'ready' | 'hot'; loss: number; label: string; color: string } {
+  const k = 1 - TYRE_TEMP.wetShift * wet;
+  const grip = tempGrip(car.temp, wet);
+  const loss = Math.round((1 - grip) * 100);
+  if (car.temp < TYRE_TEMP.low * k - 0.03) return { state: 'cold', loss, label: loss > 0 ? `COLD  -${loss}% GRIP` : 'COLD', color: '#8fd0ff' };
+  if (car.temp > TYRE_TEMP.high * k + 0.03) return { state: 'hot', loss, label: loss > 0 ? `HOT  -${loss}% GRIP` : 'HOT', color: '#ff9a66' };
+  return { state: 'ready', loss, label: 'READY', color: '#7dff9a' };
+}
+
+/** The gauge of the temperature of the tyres: the cold side, the window they grip best in (green), the hot side, and a marker where they are now. */
+function drawTempGauge(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, k: number, temp: number, wet: number): void {
+  const shift = 1 - TYRE_TEMP.wetShift * wet;
+  const lo = clamp((TYRE_TEMP.low * shift) / TYRE_TEMP.max, 0, 1);
+  const hi = clamp((TYRE_TEMP.high * shift) / TYRE_TEMP.max, 0, 1);
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, h / 2);
+  ctx.clip();
+  ctx.fillStyle = 'rgba(86,172,255,0.5)';
+  ctx.fillRect(x, y, w * lo, h);
+  ctx.fillStyle = 'rgba(96,232,128,0.78)';
+  ctx.fillRect(x + w * lo, y, w * (hi - lo), h);
+  ctx.fillStyle = 'rgba(255,100,70,0.55)';
+  ctx.fillRect(x + w * hi, y, w * (1 - hi), h);
+  ctx.restore();
+  const mx = x + w * clamp(temp / TYRE_TEMP.max, 0, 1);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(mx - 1.5 * k, y - 2 * k, 3 * k, h + 4 * k);
+  ctx.beginPath();
+  ctx.moveTo(mx - 4 * k, y - 5 * k);
+  ctx.lineTo(mx + 4 * k, y - 5 * k);
+  ctx.lineTo(mx, y - 1 * k);
+  ctx.closePath();
+  ctx.fill();
 }
 
 export function bar(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, frac: number, color: string): void {
@@ -539,7 +599,7 @@ function drawPitPanel(ctx: CanvasRenderingContext2D, W: number, H: number, k: nu
   const bh = 88 * k;
   const y = H - bh - 16 * k;
   // The tyres the pit wall would fit: the ones that suit the weather and the distance left; for a session, the soft ones for a quick lap.
-  const advice: TyreId = session ? (race.weather === 'rain' ? 'wet' : 'soft') : race.recommendedTyre(car);
+  const advice: TyreId = session ? (race.wetness > 0.5 ? 'wet' : 'soft') : race.recommendedTyre(car);
 
   // The tyres to fit: one chip for each, the chosen one ringed, and a star under the one that is advised.
   const tw = 172 * k;
@@ -551,7 +611,7 @@ function drawPitPanel(ctx: CanvasRenderingContext2D, W: number, H: number, k: nu
   TYRE_ORDER.forEach((id, i) => {
     const cx = tx + 10 * k + step * (i + 0.5);
     const chosen = id === car.pitTyre;
-    const suits = (race.weather === 'rain') === (id === 'wet');
+    const suits = race.isWet === (id === 'wet');
     ctx.globalAlpha = chosen ? 1 : 0.55;
     drawTyre(ctx, id, cx, y + 48 * k, (chosen ? 14 : 11.5) * k);
     ctx.globalAlpha = 1;

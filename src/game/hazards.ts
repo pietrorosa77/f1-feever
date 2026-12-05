@@ -1,7 +1,7 @@
 import { clamp } from '../core/math';
 import { Rng, hashInts } from '../core/rng';
 import type { Car } from './car';
-import { CAR_MODEL } from './data';
+import { CAR_MODEL, PACE } from './data';
 import type { Race } from './race';
 import { TrackLocation, TrackPoint, type Track } from './track';
 
@@ -124,10 +124,10 @@ export class HazardField {
     for (const h of this.list) if (h.kind === 'oil') oil++;
     if (oil >= 2) return;
     for (let attempt = 0; attempt < 8; attempt++) {
-      const s = (((ref.progress + this.rng.range(1300, 3400)) % L) + L) % L;
+      const s = (((ref.progress + this.rng.range(1300 * PACE, 3400 * PACE)) % L) + L) % L;
       const u = s > L / 2 ? s - L : s;
       // Not on the start straight, where the grid and the pit lane are.
-      if (u > -1800 && u < 1100) continue;
+      if (u > -2400 && u < 1700) continue;
       const pt = race.track.pointAt(s, this.pt);
       // Always to one side of the middle, so there is room to go round it.
       const lateral = this.rng.sign() * pt.hw * this.rng.range(0.22, 0.6);
@@ -138,7 +138,7 @@ export class HazardField {
 
   /** A badly damaged car leaves a drip of oil behind it every so often. */
   private leak(race: Race, car: Car, dt: number): void {
-    if (car.health >= LEAK_HEALTH || car.pitStage !== 'none' || car.speed < 120) {
+    if (car.health >= LEAK_HEALTH || car.pitStage !== 'none' || car.speed < 120 * PACE) {
       this.leaks[car.index] = 0;
       return;
     }
@@ -155,7 +155,7 @@ export class HazardField {
 
   /** Whatever the car is driving over spins it, or breaks it a little more. */
   private drive(race: Race, car: Car): void {
-    if (car.pitStage !== 'none' || car.invuln > 0 || car.slick > 0 || car.spin > 0 || car.speed < 40) return;
+    if (car.pitStage !== 'none' || car.invuln > 0 || car.slick > 0 || car.spin > 0 || car.speed < 40 * PACE) return;
     const hx = car.endX(1);
     const hy = car.endY(1);
     const tx = car.endX(-1);
@@ -190,11 +190,11 @@ export class HazardField {
   fromImpact(race: Race, car: Car, x: number, y: number, strength: number): void {
     if (race.time - (this.drops[car.index] ?? -DROP_EVERY) < DROP_EVERY) return;
     this.drops[car.index] = race.time;
-    const n = strength > 330 ? 2 : 1;
+    const n = strength > 330 * PACE ? 2 : 1;
     const loc = race.track.locate(x, y, car.seg, this.loc);
     const pt = race.track.pointAt(loc.s, this.pt);
     for (let i = 0; i < n; i++) {
-      const along = this.rng.range(-230, -70);
+      const along = this.rng.range(-230 * PACE, -70 * PACE);
       const lateral = clamp(loc.lateral + this.rng.range(-40, 40), -pt.hw * 0.8, pt.hw * 0.8);
       const c = Math.cos(pt.angle);
       const s = Math.sin(pt.angle);

@@ -117,7 +117,7 @@ export function createResultsScreen(app: AppApi, data: ResultsData): Screen {
     line('Pit stops', String(mine.stops)),
     mine.penalty > 0 ? line('Penalty', `+${mine.penalty} s  (no pit stop)`, 'bad') : null,
     line('Chassis', `${Math.round(mine.health * 100)}%`),
-    line('Conditions', `${conditions.weather === 'rain' ? 'RAIN' : 'DRY'} · ${conditions.night ? 'NIGHT' : 'DAY'}`),
+    line('Conditions', `${conditions.weather === 'rain' ? 'RAIN' : conditions.shower !== null ? 'DRY, THEN RAIN' : 'DRY'} · ${conditions.night ? 'NIGHT' : 'DAY'}`),
     season ? line('Points', `+${pointsFor(mine.position)}`, 'total') : null,
     ...notes,
     h('div', { class: 'actions' }, ...actions),

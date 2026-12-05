@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { SIM_DT } from '../src/game/data';
-import type { RaceEvent } from '../src/game/race';
+import { PIT_LIMIT, type RaceEvent } from '../src/game/race';
 import { DEFAULT_RACE } from '../src/game/session';
-import { drive, event, makeRace, run } from './helpers';
+import { alone, drive, event, makeRace, run } from './helpers';
 
 describe('a race of 22 computer drivers', () => {
   for (const code of ['MNZ', 'MCO', 'SUZ']) {
@@ -27,12 +27,14 @@ describe('a race of 22 computer drivers', () => {
 describe('driving by hand', () => {
   for (const code of ['MEL', 'MCO', 'SPA', 'SIN', 'LAS', 'BAK']) {
     it(`takes the car round ${event(code).venue} without hitting the barriers hard`, () => {
+      // On a clear road: this is about the barriers, and a driver who does not look at the traffic is knocked about in the pack at the start.
       const race = makeRace(code);
+      alone(race);
       const car = race.humans[0]!.car;
       run(race, 220, () => drive(race));
       expect(car.finished).toBe(true);
       expect(car.finishTime).toBeLessThan(150);
-      expect(car.health).toBeGreaterThan(0.55);
+      expect(car.health).toBeGreaterThan(0.9);
     });
   }
 
@@ -49,7 +51,7 @@ describe('driving by hand', () => {
     const gripOf = (weather: 'dry' | 'rain', tyre: 'medium' | 'wet'): number => {
       const race = makeRace('MNZ', { weather, setup: { ...DEFAULT_RACE.setup, tyre } });
       const car = race.humans[0]!.car;
-      car.refreshSpec(weather);
+      car.refreshSpec(weather === 'rain' ? 1 : 0);
       return car.spec.grip * race.surface.roadGrip;
     };
     expect(gripOf('rain', 'wet')).toBeGreaterThan(gripOf('rain', 'medium') * 1.25);
@@ -100,7 +102,8 @@ describe('a pit stop', () => {
     expect(car.tyre).toBe('hard');
     expect(car.health).toBeGreaterThan(0.9);
     expect(car.wear).toBeLessThan(0.45);
-    expect(fastestInLane).toBeLessThanOrEqual(230);
+    // The limit, and the 10% a car is let to pull away at.
+    expect(fastestInLane).toBeLessThanOrEqual(PIT_LIMIT * 1.12);
     expect(car.pitStage).toBe('none');
     // Back in the race, driving on its own again.
     expect(car.speed).toBeGreaterThan(100);

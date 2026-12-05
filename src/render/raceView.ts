@@ -2,11 +2,11 @@ import type { AudioEngine, EngineFeed } from '../core/audio';
 import { clamp, lerp, wrapAngle } from '../core/math';
 import { touchZoom } from '../core/touch';
 import type { Car } from '../game/car';
-import { SIM_DT, TYRES, TYRE_ORDER } from '../game/data';
+import { PACE, SIM_DT, TYRES, TYRE_ORDER } from '../game/data';
 import type { Race, RaceEvent } from '../game/race';
 import { TrackPoint } from '../game/track';
 import { drawBoostFlame } from './boostFlame';
-import { Effects, drawRainOverlay } from './effects';
+import { Effects, drawRainOverlay, drawSpeedVignette } from './effects';
 import { PIT_COLOR, PURPLE, drawHud, formatLap, ordinal, type Banner, type FeedItem, type HudKeys, type HudState } from './hud';
 import { viewScale } from './layout';
 import { NightLayer } from './nightLayer';
@@ -24,9 +24,14 @@ const SLOW_FRAME_MS = 24;
 const SKID_PRINT_EVERY = 0.05;
 /** Camera zoom when standing still and at top speed: zooming out as you speed up shows the corners sooner. */
 const ZOOM_NEAR = 1.0;
-const ZOOM_FAR = 0.6;
-/** How far ahead of the car the camera looks, in seconds of travel. */
-const CAMERA_LEAD = 0.4;
+const ZOOM_FAR = 0.5;
+/** The share of the top speed at which the camera is as far out as it goes. */
+const ZOOM_FULL_AT = 0.82;
+/** The battery deployed pulls the camera back a little further, as a punch of speed. */
+const BOOST_ZOOM = 0.07;
+/** How far ahead of the car the camera looks, in seconds of travel, and the most it may (a share of half the view): a fast car sees what is coming. */
+const CAMERA_LEAD = 0.55;
+const LEAD_SHARE = 0.56;
 /** The track tiles are stored at the on-screen scale of a typical zoom, so they are rarely magnified. */
 const TILE_ZOOM = 0.85;
 /** Rival engines are heard within this distance (world units), at most this many at once. */
@@ -222,6 +227,7 @@ export class RaceView {
     this.updateFollow(dt);
     this.updateCamera(dt);
     this.fx.update(dt, this.race, [this.view], this.trackView.theme.shoulder);
+    if (this.race.phase === 'running') this.fx.emitAir(dt, this.follow, this.view);
     this.skidClock += dt;
     if (this.skidClock >= SKID_PRINT_EVERY) {
       this.skidClock = 0;
@@ -271,11 +277,11 @@ export class RaceView {
     const p = this.interpolated(f);
     const halfW = (this.view.x1 - this.view.x0) / 2;
     const halfH = (this.view.y1 - this.view.y0) / 2;
-    const limitX = halfW > 50 ? halfW * 0.4 : Infinity;
-    const limitY = halfH > 50 ? halfH * 0.4 : Infinity;
+    const limitX = halfW > 50 ? halfW * LEAD_SHARE : Infinity;
+    const limitY = halfH > 50 ? halfH * LEAD_SHARE : Infinity;
     const tx = p.x + clamp(f.vx * CAMERA_LEAD, -limitX, limitX);
     const ty = p.y + clamp(f.vy * CAMERA_LEAD, -limitY, limitY);
-    const zoomTarget = lerp(ZOOM_NEAR, ZOOM_FAR, clamp(f.speed / 560, 0, 1));
+    const zoomTarget = lerp(ZOOM_NEAR, ZOOM_FAR, clamp(f.speed / (f.base.topSpeed * ZOOM_FULL_AT), 0, 1)) * (1 - BOOST_ZOOM * f.boost);
     if (!cam.ready) this.snapCamera();
     const k = 1 - Math.exp(-6 * dt);
     cam.x += (tx - cam.x) * k;
@@ -336,9 +342,11 @@ export class RaceView {
     a.setEngines(feeds, dt);
 
     let skid = 0;
-    if (race.phase === 'running') skid = f.skid * Math.min(1, f.speed / 200);
+    if (race.phase === 'running') skid = f.skid * Math.min(1, f.speed / (200 * PACE));
     a.setSkid(skid);
-    a.setRain(race.weather === 'rain' && race.phase !== 'over' ? 1 : 0);
+    a.setRain(race.phase !== 'over' ? race.rain : 0);
+    // The air rushing by: nothing under a third of the top speed, and more and more of it as the car goes flat out.
+    a.setWind(race.phase === 'running' && f.pitStage === 'none' ? clamp((f.speed / f.base.topSpeed - 0.33) / 0.67, 0, 1) : 0);
 
     // The whoosh of the battery being deployed, as the boost begins.
     const boosting = f.boost > 0.3 && f.pitStage === 'none';
@@ -380,9 +388,9 @@ export class RaceView {
     }
     race.track.pointAt(f.loc.s, this.pt);
     const heading = Math.atan2(f.vy, f.vx);
-    const wrong = f.speed > 100 && Math.abs(wrapAngle(heading - this.pt.angle)) > 2.2;
+    const wrong = f.speed > 100 * PACE && Math.abs(wrapAngle(heading - this.pt.angle)) > 2.2;
     this.wrongTimer = wrong ? this.wrongTimer + dt : Math.max(0, this.wrongTimer - dt * 2);
-    this.stuckTimer = f.speed < 25 ? this.stuckTimer + dt : 0;
+    this.stuckTimer = f.speed < 25 * PACE ? this.stuckTimer + dt : 0;
   }
 
   /* ------------------------------------------------------------------ events */
@@ -480,7 +488,7 @@ export class RaceView {
           // The first seconds of a run out of the garage: the keys of the car are shown again.
           if (session) this.hintTimer = 9;
         } else {
-          this.say(session ? `OUT LAP  -  THE NEXT LAP IS TIMED` : `BACK ON TRACK  -  ${TYRES[car.tyre].name.toUpperCase()} TYRES`, TYRES[car.tyre].color, 3);
+          this.say(session ? 'OUT LAP  -  WARM THE TYRES: THE NEXT LAP IS TIMED' : `BACK ON TRACK  -  ${TYRES[car.tyre].name.toUpperCase()} TYRES`, TYRES[car.tyre].color, 3);
         }
         break;
       }
@@ -490,10 +498,18 @@ export class RaceView {
         a?.play('spin', { volume: Math.max(0.25, s.volume), pan: s.pan });
         if (car === this.follow) {
           this.shake(6);
-          this.say(e.cause === 'oil' ? 'OIL ON THE ROAD  -  SPIN!' : 'DEBRIS  -  SPIN!', '#ffb21a', 2.6);
+          this.say(e.cause === 'oil' ? 'OIL ON THE ROAD  -  SPIN!' : e.cause === 'wet' ? 'SLICKS IN THE WET  -  YOU LOST THE REAR!' : 'DEBRIS  -  SPIN!', '#ffb21a', 2.6);
         }
         break;
       }
+      case 'weather':
+        if (e.stage === 'warning') {
+          this.say('DARK CLOUDS  -  RAIN IS COMING', '#9fd0ff', 4);
+        } else {
+          a?.play('siren', { volume: 0.25 });
+          this.announce({ text: 'RAIN!', sub: 'wet tyres are the ones that grip', color: '#9fd0ff', ttl: 2.6, pop: true });
+        }
+        break;
       case 'penalty': {
         const car = cars[e.car]!;
         if (car === this.follow && car.human) this.say(`+${e.seconds} s PENALTY  -  NO PIT STOP MADE`, '#ff6b5a', 4);
@@ -567,14 +583,22 @@ export class RaceView {
       // where nothing moves, one a frame while racing, and fewer still when frames are already running late.
       rate: this.tileRate(),
     });
+    // A shower over a road that was baked dry: the ground and the road go dull as the rain sets in (a race that began wet has it in its tiles).
+    if (race.weather === 'dry' && race.wetness > 0.01) {
+      ctx.fillStyle = `rgba(16,28,46,${(0.24 * race.wetness).toFixed(3)})`;
+      ctx.fillRect(view.x0, view.y0, view.x1 - view.x0, view.y1 - view.y0);
+    }
     this.drawHazards(ctx, view);
     this.fx.drawWakes(ctx, view, race);
+    this.fx.drawAir(ctx, view, race.wetness > 0.5 ? '205,222,240' : this.isNight() ? '170,205,255' : '255,255,255', (2.2 * (h / 900)) / scale);
     this.drawCars(ctx, view, scale);
     this.fx.drawParticles(ctx, view);
     this.trackView.drawTop(ctx, view);
     ctx.restore();
 
-    if (race.weather === 'rain') drawRainOverlay(ctx, w, h, this.time, h / 900);
+    // The edges of the picture close in as the car goes flat out.
+    drawSpeedVignette(ctx, w, h, f.pitStage === 'none' ? f.speed / f.base.topSpeed : 0);
+    drawRainOverlay(ctx, w, h, this.time, h / 900, race.rain);
     // At night the dark goes over the whole picture of the world, and under the HUD.
     if (this.isNight()) {
       this.nightLayer ??= new NightLayer();
@@ -787,8 +811,8 @@ export class RaceView {
     const L = car.spec.length;
     const W = car.spec.width;
     const u = L / 50;
-    const rain = this.race.weather === 'rain';
-    const braking = car.braking > 0 || car.input.brake > 0.3 || (car.pitStage === 'in' && car.speed > 60);
+    const rain = this.race.wetness > 0.35;
+    const braking = car.braking > 0 || car.input.brake > 0.3 || (car.pitStage === 'in' && car.speed > 60 * PACE);
     const tail = -L / 2;
     const on = '#ff2418';
     const off = '#4a1115';

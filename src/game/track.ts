@@ -1,5 +1,5 @@
 import { clamp } from '../core/math';
-import { CAR_MODEL, type SceneryKind, type ThemeId, type TrackWidth } from './data';
+import { CAR_MODEL, type SceneryKind, type ThemeId } from './data';
 
 export interface SceneryItem {
   x: number;
@@ -128,8 +128,6 @@ export class Track {
     readonly theme: ThemeId,
     readonly name: string,
     arrays: TrackArrays,
-    /** How wide the road was made (see `TRACK_WIDTHS`); it is part of the track's code, so that the same code brings back the same road. */
-    readonly width: TrackWidth = 'normal',
   ) {
     const n = arrays.x.length;
     this.n = n;

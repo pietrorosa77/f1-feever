@@ -1,6 +1,8 @@
+import { PACE } from './data';
+
 /**
  * Handling constants in one place so they can be tuned together. tests/handling.test.ts drives cars with a
- * keyboard-like bot, so re-run it after changing anything here.
+ * keyboard-like bot, so re-run it after changing anything here. What is a speed or a distance is in units of `PACE`.
  */
 export const TUNING = {
   /** Multipliers on every car's lateral grip and top speed (computer cars included). */
@@ -14,8 +16,8 @@ export const TUNING = {
   wallRestitution: 0.12,
   wallFriction: 0.12,
   wallScrape: 0.45,
-  wallDamageSpeed: 220,
-  wallDamageRate: 0.025,
+  wallDamageSpeed: 220 * PACE,
+  wallDamageRate: 0.025 / PACE,
 
   /** Driving aid: brake automatically when the car is this much faster than the next corner allows. */
   assistMargin: 0,
@@ -30,7 +32,7 @@ export const TUNING = {
    * Without these a full-lock keyboard press turned a car about 130 degrees in under a second.
    */
   yawCap: 0.72,
-  turnRadius: 320,
+  turnRadius: 320 * PACE,
   /** A slow car can still swing round at this rate (rad/s), so a pinned car can get itself out. */
   minTurnRate: 0.6,
   /** Keyboard steering: how fast full lock is reached, how fast it returns to centre, how fast it reverses. */

@@ -9,21 +9,22 @@ import arcade from './arcade.json';
 import type { Event } from './calendar';
 import { TEAMS } from './roster';
 import { Track, TrackLocation, TrackPoint, type Bridge, type PitLane, type SceneryItem } from './track';
-import { CAR_MODEL, CAR_SCALE, THEMES, roadWidth, type SceneryKind, type ThemeId, type TrackWidth } from './data';
+import { CAR_MODEL, CAR_SCALE, PACE, ROAD_WIDTH, THEMES, type SceneryKind, type ThemeId } from './data';
 
 interface Pt {
   x: number;
   y: number;
 }
 
-export const TRACK_SPACING = 20;
+/** The samples of the centreline are this far apart: the circuits are `PACE` times what they were, and so is the distance between samples, so that every window counted in samples covers the same stretch of lap. */
+export const TRACK_SPACING = 20 * PACE;
 /** What the layouts of the circuits were relaxed for (see scripts/arcade-circuits.mjs): the neighbours a road looks for scale with it. */
 const LAYOUT_WIDTH = 252;
-/** The run-off beside the road, between its edge and the barrier: at least about a car wide, and as much as five. */
+/** The run-off beside the road, between its edge and the barrier: at least about a car wide, and as much as five and more: the cars are fast, and take a moment to get back. */
 export const MIN_SHOULDER = 20 * CAR_SCALE;
-export const MAX_SHOULDER = 110 * CAR_SCALE;
+export const MAX_SHOULDER = 110 * CAR_SCALE * 1.4;
 const INNER_MARGIN = 16 * CAR_SCALE;
-const EXCLUDE_ARC = 450;
+const EXCLUDE_ARC = 450 * PACE;
 /**
  * The pit lane, from the edge of the road outwards: a gap, the fast lane where the cars drive, and beside it a band as deep as a
  * car is long. In a race the band is the working lane, with the box of each team where a car stops to be serviced; in a session it
@@ -44,7 +45,7 @@ export const PIT_BOX_GAP = BAY_WIDTH * 2 + 6;
  * The lane runs this far either side of the middle of its boxes. The middle is put where the start straight is straightest and has
  * the most room, between these two distances from the line: the exit is always past the line, so that an out lap is a lap.
  */
-const PIT_HALF = 900;
+const PIT_HALF = 1200;
 const PIT_MIDDLE_FROM = -800;
 const PIT_MIDDLE_TO = 100;
 const PIT_MIDDLE_STEP = 100;
@@ -55,7 +56,7 @@ const PIT_STRETCH = 1.1;
 /** How deep a garage behind the barrier is when the circuit has the room for it. */
 const GARAGE_DEPTH = 96;
 /** Parts of the road this far away along the lap are other roads, as far as the room beside the start straight goes. */
-const NEIGHBOUR_ARC = 700;
+const NEIGHBOUR_ARC = 700 * PACE;
 /** The narrowest a road may get where it is squeezed by another part of the circuit or by a tight corner: three cars across, no less. */
 const MIN_HALF_WIDTH = CAR_MODEL.width * 1.5;
 
@@ -185,13 +186,13 @@ function pickStart(kappa: Float64Array): number {
   // The whole grid, 22 cars of a car and a fifth of road each two by two, has to fit on the straight behind the line.
   const back = Math.round((CAR_MODEL.length * 14) / TRACK_SPACING);
   const fwd = 8;
-  const window = Math.round(1800 / TRACK_SPACING);
+  const window = Math.round((1800 * PACE) / TRACK_SPACING);
   let best = Infinity;
   let bestAt = 0;
   for (let k = -window; k <= window; k++) {
     let cost = 0;
     for (let d = -back; d <= fwd; d++) cost += Math.abs(kappa[(((k + d) % n) + n) % n]!);
-    cost += Math.abs(k) * 0.00002;
+    cost += (Math.abs(k) * 0.00002) / PACE;
     if (cost < best) {
       best = cost;
       bestAt = ((k % n) + n) % n;
@@ -206,23 +207,22 @@ const seedOf = (id: string): number => hashInts(...Array.from(id, (c) => c.charC
 
 const cache = new Map<string, Track>();
 
-/** The track of a Grand Prix, for a road of this width. The same circuit and width always give the same track. */
-export function buildCircuit(event: Event, width: TrackWidth = 'wide'): Track {
-  const key = `${event.id}|${width}`;
-  const hit = cache.get(key);
+/** The track of a Grand Prix. The same circuit always gives the same track. */
+export function buildCircuit(event: Event): Track {
+  const hit = cache.get(event.id);
   if (hit) return hit;
-  const track = make(event, width);
-  cache.set(key, track);
+  const track = make(event);
+  cache.set(event.id, track);
   return track;
 }
 
-function make(event: Event, width: TrackWidth): Track {
+function make(event: Event): Track {
   const survey = arcade[event.id];
   const seed = seedOf(event.id);
   const rng = new Rng(seed);
 
   const ctrl: Pt[] = [];
-  for (let i = 0; i < survey.pts.length; i += 2) ctrl.push({ x: survey.pts[i]!, y: survey.pts[i + 1]! });
+  for (let i = 0; i < survey.pts.length; i += 2) ctrl.push({ x: survey.pts[i]! * PACE, y: survey.pts[i + 1]! * PACE });
   let pts = resampleClosed(catmullRomClosed(ctrl, 6), TRACK_SPACING);
 
   const start = pickStart(curvature(pts));
@@ -258,15 +258,16 @@ function make(event: Event, width: TrackWidth): Track {
   // The place where the circuit goes over itself, if it does (Suzuka): the later road crosses above the earlier one.
   let bridge: Bridge | null = null;
   const crossing = findCrossing(pts);
-  if (crossing) bridge = { under: (s[crossing[0]]! + s[crossing[0] + 1]!) / 2, over: (s[crossing[1]]! + s[crossing[1] + 1]!) / 2, half: 340 };
+  if (crossing) bridge = { under: (s[crossing[0]]! + s[crossing[0] + 1]!) / 2, over: (s[crossing[1]]! + s[crossing[1] + 1]!) / 2, half: 340 * PACE };
   const nearBridge = (si: number, sj: number): boolean => {
     if (!bridge) return false;
-    const near = (a: number, b: number): boolean => Math.min(Math.abs(a - b), L - Math.abs(a - b)) < bridge.half + 200;
+    const near = (a: number, b: number): boolean => Math.min(Math.abs(a - b), L - Math.abs(a - b)) < bridge.half + 200 * PACE;
     return (near(si, bridge.under) && near(sj, bridge.over)) || (near(sj, bridge.under) && near(si, bridge.over));
   };
 
-  const w0 = roadWidth(width);
-  const widen = Math.max(1, w0 / LAYOUT_WIDTH);
+  const w0 = ROAD_WIDTH;
+  // The layouts were relaxed for a road `LAYOUT_WIDTH` wide at their old size: scaled up, a road this wide has the room of a narrower one.
+  const widen = Math.max(1, w0 / (LAYOUT_WIDTH * PACE));
   const k1 = rng.int(2, 3);
   const k2 = rng.int(5, 7);
   const ph1 = rng.range(0, TAU);
@@ -358,7 +359,7 @@ function make(event: Event, width: TrackWidth): Track {
   // The pit lane is on whichever side of the start straight has the room for it.
   const pit = planPit(L, s, n, x, y, kappa, hw, shL, shR);
 
-  const track = new Track(seed, event.theme, event.venue, { x, y, hw, shL, shR, kappa }, width);
+  const track = new Track(seed, event.theme, event.venue, { x, y, hw, shL, shR, kappa });
   track.pit = pit;
   track.bridge = bridge;
   const stands = placeStands(track, rng, pit);
@@ -540,14 +541,15 @@ function placeStands(track: Track, rng: Rng, pit: PitLane): SceneryItem[] {
 
   // The corners that bite: the tightest of every stretch of the lap, away from the start straight.
   const corners: { s: number; k: number; signed: number }[] = [];
+  const around = Math.max(2, Math.round(12 / PACE));
   for (let i = 0; i < track.n; i++) {
     const s = track.s[i]!;
     const u = s > L / 2 ? s - L : s;
-    if (u > -1000 && u < 900) continue;
+    if (u > -2400 && u < 1700) continue;
     const k = Math.abs(track.kappa[i]!);
-    if (k < 1 / 900) continue;
+    if (k < 1 / (900 * PACE)) continue;
     let top = true;
-    for (let d = -12; d <= 12 && top; d++) if (Math.abs(track.kappa[(i + d + track.n) % track.n]!) > k) top = false;
+    for (let d = -around; d <= around && top; d++) if (Math.abs(track.kappa[(i + d + track.n) % track.n]!) > k) top = false;
     if (top) corners.push({ s, k, signed: track.kappa[i]! });
   }
   corners.sort((a, b) => b.k - a.k);
@@ -555,7 +557,7 @@ function placeStands(track: Track, rng: Rng, pit: PitLane): SceneryItem[] {
   const taken: number[] = [];
   for (const c of corners) {
     if (taken.length >= want) break;
-    if (taken.some((t) => Math.min(Math.abs(t - c.s), L - Math.abs(t - c.s)) < 2200)) continue;
+    if (taken.some((t) => Math.min(Math.abs(t - c.s), L - Math.abs(t - c.s)) < 2200 * PACE)) continue;
     // The outside of a right-hand corner (positive curvature) is on its left.
     const side: 1 | -1 = c.signed > 0 ? 1 : -1;
     if (tryStand(c.s, side, rng.int(0, 2), rng.range(0, 30))) taken.push(c.s);
@@ -610,12 +612,12 @@ function scatterScenery(track: Track, rng: Rng, theme: ThemeId, placed: readonly
     remember(item);
   };
 
-  for (let i = 0; i < track.n; i += 2) {
+  for (let i = 0; i < track.n; i += Math.max(1, Math.round(2 / PACE))) {
     for (const side of [1, -1]) {
       if (!rng.chance(0.7)) continue;
       const reach = track.hw[i]! + (side > 0 ? track.shL[i]! : track.shR[i]!);
-      const off = reach + 50 + Math.pow(rng.next(), 1.5) * 600;
-      const along = rng.range(-14, 14);
+      const off = reach + 50 + Math.pow(rng.next(), 1.5) * 800;
+      const along = rng.range(-14 * PACE, 14 * PACE);
       const x = track.x[i]! + track.nx[i]! * side * off + track.sdx[i]! * along;
       const y = track.y[i]! + track.ny[i]! * side * off + track.sdy[i]! * along;
       const kind = rng.pick(kinds);

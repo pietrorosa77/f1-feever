@@ -83,6 +83,7 @@ export class AudioEngine {
   private engineTick = 0;
   private skid: { gain: GainNode } | null = null;
   private rain: { gain: GainNode } | null = null;
+  private wind: { gain: GainNode; filter: BiquadFilterNode } | null = null;
 
   private musicState: MusicState | null = null;
   private musicTimer: number | null = null;
@@ -425,10 +426,39 @@ export class AudioEngine {
     this.rain.gain.gain.setTargetAtTime(this.sound ? Math.min(1, level) * 0.05 : 0, ctx.currentTime, 0.4);
   }
 
+  /**
+   * The rush of the air past a car at speed: a roar that grows and brightens the faster it goes. `level` is how fast the car is, from 0
+   * (nothing to hear) to 1 (flat out): it is made louder with the square of it, so that it is the last part of the speed that is felt.
+   */
+  setWind(level: number): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    if (!this.wind) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noise;
+      src.loop = true;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.value = 400;
+      filter.Q.value = 0.7;
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.sfxBus);
+      src.start();
+      this.wind = { gain, filter };
+    }
+    const l = Math.min(1, Math.max(0, level));
+    this.wind.filter.frequency.setTargetAtTime(380 + 1500 * l * l, ctx.currentTime, 0.15);
+    this.wind.gain.gain.setTargetAtTime(this.sound ? l * l * 0.09 : 0, ctx.currentTime, 0.12);
+  }
+
   silenceLoops(): void {
     this.stopEngines();
     this.setSkid(0);
     this.setRain(0);
+    this.setWind(0);
   }
 
   /* ------------------------------------------------------------------- music */

@@ -26,7 +26,7 @@ export function createPaddockScreen(app: AppApi): Screen {
   const menu = new Menu((k) => app.sfx(k));
 
   const canvas = h('canvas', { class: 'track-preview', width: 360, height: 200 });
-  drawTrackPreview(canvas, buildCircuit(event, info.settings.width));
+  drawTrackPreview(canvas, buildCircuit(event));
   const preview = h('img', { class: 'car-preview small', alt: 'Your car' });
   const car = h('div', { class: 'driver-card' });
   const refreshCar = (): void => {
@@ -46,9 +46,10 @@ export function createPaddockScreen(app: AppApi): Screen {
   const advice = h(
     'p',
     { class: 'setup-tip' },
-    (conditions.weather === 'rain' ? 'The road is wet: WET tyres are the only ones that grip.' : 'A dry road: SOFT grips most, HARD lasts longest.') +
+    (conditions.weather === 'rain' ? 'The road is wet: WET tyres are the only ones that grip, and slicks spin.' : 'A dry road: SOFT grips most, HARD lasts longest.') +
+      (conditions.weather === 'dry' && info.settings.weather === 'auto' ? ' Keep an eye on the sky: a shower can come.' : '') +
       (info.settings.laps >= 2 ? ' A pit stop for tyres is compulsory.' : '') +
-      (info.settings.qualifying === 'full' ? ' Qualifying comes first: the grid is made from the lap times.' : ''),
+      (info.settings.qualifying === 'full' ? ' Qualifying comes first: warm the tyres on the out lap, and the grid is made from the lap times.' : ''),
   );
 
   const tyreSel: Selector = selector(

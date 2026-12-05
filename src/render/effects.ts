@@ -1,6 +1,6 @@
-import { TAU, clamp } from '../core/math';
+import { TAU, clamp, lerp } from '../core/math';
 import type { Car } from '../game/car';
-import { CAR_SCALE } from '../game/data';
+import { CAR_SCALE, PACE } from '../game/data';
 import type { Race, RaceEvent } from '../game/race';
 import { SkidTrails, type Trail } from './skidMarks';
 import type { ViewRect } from './trackView';
@@ -31,7 +31,11 @@ const S = CAR_SCALE;
 /** How many points a car's wake keeps, how far apart in time they are (seconds), and the speed below which a car leaves none. */
 const WAKE_POINTS = 14;
 const WAKE_EVERY = 0.032;
-const WAKE_SPEED = 260;
+const WAKE_SPEED = 260 * PACE;
+/** The streaks of air that fly past a car at speed: the most there are at once, the share of the top speed they start at, and what each one is made of. */
+const AIR_LINES = 90;
+const AIR_FROM = 0.34;
+const AIR_STRIDE = 7;
 
 /** A soft round puff of one colour, made once: smoke and spray are drawn from it, which is cheaper than a gradient each and has no hard edge. */
 const puffs = new Map<string, HTMLCanvasElement>();
@@ -63,9 +67,14 @@ export class Effects {
   private readonly skids = new SkidTrails();
   /** The path of the rear wing tips of every car, which the wake behind it is drawn from. */
   private readonly wakes: { pts: Float32Array; count: number; clock: number }[] = [];
+  /** The streaks of air: where each starts, which way and how far it runs, how long it has left and lives in all, and how bright it is. */
+  private readonly air = new Float32Array(AIR_LINES * AIR_STRIDE);
+  private airCount = 0;
+  private airCredit = 0;
 
   clear(): void {
     this.count = 0;
+    this.airCount = 0;
     this.skids.clear();
     for (const w of this.wakes) w.count = 0;
   }
@@ -128,8 +137,14 @@ export class Effects {
         this.spawn('ring', e.x, e.y, 0, 0, 0.6, 14 * S, 120 * S, '#ffffff', 0.8);
         break;
       case 'spin':
-        // Oil flies up in dark drops, a piece of car in sparks; either way the car throws up a cloud.
-        if (e.cause === 'oil') {
+        // Oil flies up in dark drops, a piece of car in sparks, a slick that lost its rear on a wet road in a cloud of spray; either way the car throws up a cloud.
+        if (e.cause === 'wet') {
+          for (let i = 0; i < 12; i++) {
+            const a = Math.random() * TAU;
+            const s = rnd(30, 150);
+            this.spawn('spray', e.x, e.y, Math.cos(a) * s, Math.sin(a) * s, rnd(0.5, 1), 5 * S, 20 * S, '#dbe6f3', 0.5, 1.6);
+          }
+        } else if (e.cause === 'oil') {
           for (let i = 0; i < 9; i++) {
             const a = Math.random() * TAU;
             const s = rnd(40, 170);
@@ -153,9 +168,10 @@ export class Effects {
 
   /** `views` are the world rectangles the players are looking at: weather is only made where somebody can see it. */
   update(dt: number, race: Race, views: readonly ViewRect[], dustColor: string): void {
-    const rain = race.weather === 'rain';
+    // The road is wet (spray, dull smoke, faint marks) a little after the rain has started; the drops fall as it rains.
+    const rain = race.wetness > 0.25;
     for (const car of race.cars) this.emitFromCar(car, dt, dustColor, rain, views);
-    if (rain) for (const view of views) this.emitRain(dt, view);
+    if (race.rain > 0.02) for (const view of views) this.emitRain(dt * race.rain, view);
 
     for (let i = this.count - 1; i >= 0; i--) {
       const p = this.pool[i]!;
@@ -203,7 +219,7 @@ export class Effects {
     this.updateWake(car, dt, near);
     if (!near) return;
 
-    if (car.offroad && car.speed > 130 && Math.random() < dt * 40) {
+    if (car.offroad && car.speed > 130 * PACE && Math.random() < dt * 40) {
       this.spawn('dust', rx, ry, rnd(-25, 25), rnd(-25, 25), rnd(0.5, 1), 5 * S, 18 * S, dustColor, 0.45);
     }
 
@@ -213,7 +229,7 @@ export class Effects {
     }
 
     // The air rushing past a car in the slipstream of the one ahead: streaks along its flanks, going the other way.
-    if (car.draft > 0.3 && car.speed > 200 && Math.random() < dt * 46 * car.draft) {
+    if (car.draft > 0.3 && car.speed > 200 * PACE && Math.random() < dt * 46 * car.draft) {
       const along = rnd(-0.2, 0.55) * car.spec.length;
       const side = (Math.random() < 0.5 ? -1 : 1) * rnd(0.7, 1.5) * car.spec.width * 0.5;
       const px = car.x + c * along - s * side;
@@ -222,13 +238,13 @@ export class Effects {
     }
 
     // The spray a car throws up in the rain, from behind its wheels: a cloud that hangs where the car has been.
-    if (rain && car.speed > 120 && !car.offroad && car.pitStage === 'none') {
-      const rate = dt * (22 + 46 * clamp(car.speed / 520, 0, 1));
+    if (rain && car.speed > 120 * PACE && !car.offroad && car.pitStage === 'none') {
+      const rate = dt * (22 + 46 * clamp(car.speed / (520 * PACE), 0, 1));
       for (const side of [-1, 1]) {
         if (Math.random() >= rate * 0.5) continue;
         const wx = rx - s * lateral * side * 0.8;
         const wy = ry + c * lateral * side * 0.8;
-        this.spawn('spray', wx, wy, -c * rnd(10, 60) + rnd(-18, 18), -s * rnd(10, 60) + rnd(-18, 18), rnd(0.5, 0.95), 4 * S, rnd(26, 44) * S, '#dbe6f3', 0.26 * clamp(0.4 + car.speed / 500, 0.4, 1), 1.4);
+        this.spawn('spray', wx, wy, -c * rnd(10, 60) + rnd(-18, 18), -s * rnd(10, 60) + rnd(-18, 18), rnd(0.5, 0.95), 4 * S, rnd(26, 44) * S, '#dbe6f3', 0.26 * clamp(0.4 + car.speed / (500 * PACE), 0.4, 1), 1.4);
       }
     }
 
@@ -275,6 +291,50 @@ export class Effects {
     p[1] = y + c * tip;
     p[2] = x + s * tip;
     p[3] = y - c * tip;
+  }
+
+  /**
+   * The air at speed: thin streaks that appear in the view of a fast car and stay where they are in the world, long in the way the car
+   * goes, so that the ground seems to rush by the faster it does. Made only for the car being followed, and only above a third of its
+   * top speed: the closer to it, the more of them there are.
+   */
+  emitAir(dt: number, car: Car, view: ViewRect): void {
+    const air = this.air;
+    for (let i = this.airCount - 1; i >= 0; i--) {
+      const o = i * AIR_STRIDE;
+      air[o + 4] = air[o + 4]! - dt;
+      if (air[o + 4]! > 0) continue;
+      this.airCount--;
+      const last = this.airCount * AIR_STRIDE;
+      for (let k = 0; k < AIR_STRIDE; k++) air[o + k] = air[last + k]!;
+    }
+    const speed = car.speed;
+    const amount = clamp((speed / car.base.topSpeed - AIR_FROM) / (1 - AIR_FROM), 0, 1);
+    if (amount <= 0 || car.pitStage !== 'none' || car.spin > 0) {
+      this.airCredit = 0;
+      return;
+    }
+    const dx = car.vx / speed;
+    const dy = car.vy / speed;
+    this.airCredit = Math.min(this.airCredit + dt * (16 + 110 * amount * amount), 3);
+    while (this.airCredit >= 1) {
+      this.airCredit -= 1;
+      if (this.airCount >= AIR_LINES) break;
+      const x = lerp(view.x0, view.x1, Math.random());
+      const y = lerp(view.y0, view.y1, Math.random());
+      // Not on top of the car, where it would only hide it.
+      if (Math.hypot(x - car.x, y - car.y) < car.spec.length * 1.2) continue;
+      const len = speed * rnd(0.05, 0.1);
+      const life = rnd(0.28, 0.55);
+      const o = this.airCount++ * AIR_STRIDE;
+      air[o] = x;
+      air[o + 1] = y;
+      air[o + 2] = dx * len;
+      air[o + 3] = dy * len;
+      air[o + 4] = life;
+      air[o + 5] = life;
+      air[o + 6] = (0.1 + 0.2 * Math.random()) * (0.45 + 0.55 * amount);
+    }
   }
 
   /** Drops landing on the road in view: little rings that open and fade. */
@@ -385,6 +445,32 @@ export class Effects {
     ctx.globalAlpha = 1;
   }
 
+  /** The streaks of air (see `emitAir`), over the ground and under the cars. `rgb` is their colour, `width` how thick they are in world units. */
+  drawAir(ctx: CanvasRenderingContext2D, view: ViewRect, rgb: string, width: number): void {
+    if (this.airCount === 0) return;
+    const air = this.air;
+    const m = 160;
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineWidth = width;
+    for (let i = 0; i < this.airCount; i++) {
+      const o = i * AIR_STRIDE;
+      const x = air[o]!;
+      const y = air[o + 1]!;
+      if (x < view.x0 - m || x > view.x1 + m || y < view.y0 - m || y > view.y1 + m) continue;
+      const life = air[o + 4]!;
+      const max = air[o + 5]!;
+      // In and out quickly, so a streak is never seen to pop.
+      const fade = Math.min(1, life / 0.12, (max - life) / 0.08 + 0.05);
+      ctx.strokeStyle = `rgba(${rgb},${(air[o + 6]! * fade).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + air[o + 2]!, y + air[o + 3]!);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   /**
    * The wake behind each fast car: a faint line behind each tip of its rear wing, like the vortices the wing leaves in the air. It is
    * brighter the faster the car goes, and blue (violet in Override) while the car deploys its battery.
@@ -399,10 +485,11 @@ export class Effects {
       const wake = this.wakes[car.index];
       if (!wake || wake.count < 2) continue;
       if (car.x < view.x0 - m || car.x > view.x1 + m || car.y < view.y0 - m || car.y > view.y1 + m) continue;
-      const power = clamp((car.speed - WAKE_SPEED) / 320, 0, 1);
+      const power = clamp((car.speed - WAKE_SPEED) / (320 * PACE), 0, 1);
       const boosting = car.boost > 0.2;
-      const rgb = boosting ? (car.overtake ? '214,140,255' : '120,225,255') : race.weather === 'rain' ? '220,232,246' : '255,255,255';
-      const alpha = (race.weather === 'rain' ? 0.1 : 0.07) + 0.16 * power + (boosting ? 0.22 * car.boost : 0);
+      const wet = race.wetness > 0.5;
+      const rgb = boosting ? (car.overtake ? '214,140,255' : '120,225,255') : wet ? '220,232,246' : '255,255,255';
+      const alpha = (wet ? 0.1 : 0.07) + 0.16 * power + (boosting ? 0.22 * car.boost : 0);
       ctx.lineWidth = (boosting ? 3.2 : 2.2) * (S / 2.2) * (1 + (boosting ? car.boost : 0));
       const last = wake.count - 1;
       for (let side = 0; side < 2; side++) {
@@ -439,16 +526,18 @@ for (let i = 0; i < STREAKS; i++) {
   streakSpeed[i] = 0.75 + Math.random() * 0.6;
 }
 
-/** Streaks of rain falling across the screen, slanted by the wind: drawn over the picture of the world, in pixels. */
-export function drawRainOverlay(ctx: CanvasRenderingContext2D, w: number, h: number, time: number, k: number): void {
+/** Streaks of rain falling across the screen, slanted by the wind: drawn over the picture of the world, in pixels. `amount` is how hard it rains, from 0 to 1. */
+export function drawRainOverlay(ctx: CanvasRenderingContext2D, w: number, h: number, time: number, k: number, amount = 1): void {
+  if (amount < 0.01) return;
   ctx.save();
   ctx.lineCap = 'round';
-  ctx.strokeStyle = 'rgba(205,222,240,0.34)';
+  ctx.strokeStyle = `rgba(205,222,240,${(0.34 * Math.min(1, 0.3 + amount)).toFixed(3)})`;
   ctx.lineWidth = Math.max(1, 1.3 * k);
   ctx.beginPath();
   const slant = 0.3;
   const len = 34 * k;
-  for (let i = 0; i < STREAKS; i++) {
+  const n = Math.ceil(STREAKS * amount);
+  for (let i = 0; i < n; i++) {
     const fall = (time * 1.45 * streakSpeed[i]! + streakY[i]!) % 1;
     const y = fall * (h + len * 2) - len;
     const x = (((streakX[i]! * (w + h * slant) - fall * h * slant * 0.2) % (w + h * slant)) + w + h * slant) % (w + h * slant) - h * slant * 0.5;
@@ -459,9 +548,20 @@ export function drawRainOverlay(ctx: CanvasRenderingContext2D, w: number, h: num
   ctx.stroke();
   // The sky is dull: a cool tint over everything, darker at the edges.
   const g = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.3, w / 2, h / 2, Math.max(w, h) * 0.75);
-  g.addColorStop(0, 'rgba(40,58,82,0.12)');
-  g.addColorStop(1, 'rgba(20,32,52,0.34)');
+  g.addColorStop(0, `rgba(40,58,82,${(0.12 * amount).toFixed(3)})`);
+  g.addColorStop(1, `rgba(20,32,52,${(0.34 * amount).toFixed(3)})`);
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, w, h);
   ctx.restore();
+}
+
+/** The edges of the picture darken as a car goes flat out: the faster, the more, and the middle of the road stays clear. `speed` is the share of the top speed. */
+export function drawSpeedVignette(ctx: CanvasRenderingContext2D, w: number, h: number, speed: number): void {
+  const amount = clamp((speed - 0.5) / 0.5, 0, 1);
+  if (amount < 0.02) return;
+  const g = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.4, w / 2, h / 2, Math.hypot(w, h) * 0.55);
+  g.addColorStop(0, 'rgba(0,0,0,0)');
+  g.addColorStop(1, `rgba(0,0,0,${(0.36 * amount * amount).toFixed(3)})`);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, w, h);
 }

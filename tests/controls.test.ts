@@ -90,7 +90,7 @@ describe('the calls to the pit wall', () => {
   const race = () => {
     const e = CIRCUITS.find((c) => c.code === 'MNZ')!;
     const settings = { ...DEFAULT_RACE, laps: 2, weather: 'dry' as const, time: 'day' as const };
-    return createRace(buildCircuit(e, settings.width), settings, conditionsFor(e, settings, 3), 3);
+    return createRace(buildCircuit(e), settings, conditionsFor(e, settings, 3), 3);
   };
 
   it('asks for a stop, and takes the call back', () => {

@@ -1,3 +1,4 @@
+import { PACE } from './data';
 import type { Track } from './track';
 
 const cache = new WeakMap<Track, Float64Array>();
@@ -40,11 +41,11 @@ export function cornerSpeedLimit(
   for (let k = 0; k < samples; k++) {
     const idx = (seg + k) % n;
     const kk = kab[idx]!;
-    if (kk < 1 / 4000) continue;
+    if (kk < 1 / (4000 * PACE)) continue;
     let ds = track.s[idx]! - s0;
     if (ds < -L / 2) ds += L;
     if (ds < 0) ds = 0;
-    const vSafe = Math.max(150, Math.min(Math.sqrt(gripEff / kk), yawLimit / kk));
+    const vSafe = Math.max(150 * PACE, Math.min(Math.sqrt(gripEff / kk), yawLimit / kk));
     const allowed = Math.sqrt(vSafe * vSafe + 2 * decel * ds);
     if (allowed < target) target = allowed;
   }

@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { AERO, DEFAULT_SETUP, ERS, STOP_PENALTY, TYRES, plannedStop, tyreForDistance } from '../src/game/data';
-import { DEFAULT_RACE } from '../src/game/session';
-import { drive, makeRace, run, alone } from './helpers';
+import { TAU } from '../src/core/math';
+import { buildCircuit } from '../src/game/circuit';
+import { AERO, DEFAULT_SETUP, ERS, PACE, STOP_PENALTY, TYRES, TYRE_TEMP, WEATHERS, plannedStop, tempGrip, tyreForDistance } from '../src/game/data';
+import { DEFAULT_RACE, createQualifying, createRace } from '../src/game/session';
+import { TrackPoint } from '../src/game/track';
+import { alone, drive, event, makeRace, makeSession, run } from './helpers';
 
 describe('tyre wear and the stop that has to be made', () => {
   it('counts the wear in the length of the race: the same driving wears a set a quarter as much in a race four times as long', () => {
@@ -134,11 +137,12 @@ describe('oil and the pieces of cars on the road', () => {
   });
 
   it('clears what lies on the road after a while', () => {
-    const { race } = ahead('debris', 600);
+    const { race, h } = ahead('debris', 4000);
     run(race, 1);
-    race.hazards.list[0]!.life = 0.5;
+    expect(race.hazards.list).toContain(h);
+    h.life = 0.5;
     run(race, 1);
-    expect(race.hazards.list.some((h) => h.kind === 'debris')).toBe(false);
+    expect(race.hazards.list).not.toContain(h);
   });
 
   it('leaves the pieces of a heavy knock behind the spot, not under the cars, and only once in a while', () => {
@@ -164,8 +168,8 @@ describe('oil and the pieces of cars on the road', () => {
     // A driver on its own, well clear of the others, with oil right in its way.
     const car = [...race.order].sort((a, b) => b.progress - a.progress)[0]!;
     car.ai.skill = 1;
-    const x = car.x + Math.cos(car.angle) * 520;
-    const y = car.y + Math.sin(car.angle) * 520;
+    const x = car.x + Math.cos(car.angle) * 520 * PACE;
+    const y = car.y + Math.sin(car.angle) * 520 * PACE;
     race.hazards.add('oil', x, y, 40, 30);
     let spun = false;
     race.onEvent = (e) => {
@@ -193,7 +197,7 @@ describe('active aerodynamics and the battery', () => {
     const keys = race.humans[0]!.keys;
     keys.up = true;
     keys.stick = 0;
-    run(race, 7);
+    run(race, 5);
     return { race, car: race.humans[0]!.car, keys };
   }
 
@@ -230,7 +234,7 @@ describe('active aerodynamics and the battery', () => {
       const keys = race.humans[0]!.keys;
       keys.up = true;
       keys.stick = 0;
-      run(race, 7);
+      run(race, 5);
       const car = race.humans[0]!.car;
       const from = car.progress;
       keys.boost = boost;
@@ -271,7 +275,7 @@ describe('active aerodynamics and the battery', () => {
         seen++;
         // The order moves as the step goes on: a car that has just been passed may be a step late in giving the mode up.
         const ahead = race.order[c.position - 2];
-        if (c.lap < 1 || !ahead || (ahead.progress - c.progress) / Math.max(180, c.speed) > ERS.gap + 0.3) wrong++;
+        if (c.lap < 1 || !ahead || (ahead.progress - c.progress) / Math.max(180 * PACE, c.speed) > ERS.gap + 0.3) wrong++;
       }
     });
     expect(seen).toBeGreaterThan(50);
@@ -302,5 +306,211 @@ describe('active aerodynamics and the battery', () => {
 
   it('keeps the setup of the player as it was', () => {
     expect(DEFAULT_RACE.setup).toEqual(DEFAULT_SETUP);
+  });
+});
+
+describe('tyre temperature', () => {
+  it('gives all its grip to a tyre in the window, less to one that is cold, and less to one that is too hot', () => {
+    expect(tempGrip(TYRE_TEMP.low)).toBe(1);
+    expect(tempGrip(1)).toBe(1);
+    expect(tempGrip(TYRE_TEMP.high)).toBe(1);
+    expect(tempGrip(0.4)).toBeLessThan(0.9);
+    expect(tempGrip(0.1)).toBeLessThan(tempGrip(0.4));
+    expect(tempGrip(0)).toBeCloseTo(1 - TYRE_TEMP.cold, 2);
+    expect(tempGrip(1.45)).toBeLessThan(1);
+    expect(tempGrip(TYRE_TEMP.max)).toBeGreaterThan(1 - TYRE_TEMP.hot - 0.01);
+    // A wet road keeps the tyres cooler, so the window is lower in the rain.
+    expect(tempGrip(0.75, 1)).toBe(1);
+    expect(tempGrip(0.75, 0)).toBeLessThan(1);
+  });
+
+  it('takes grip, braking and pull from a cold set of tyres', () => {
+    const car = makeRace('MNZ').humans[0]!.car;
+    car.temp = 1;
+    car.refreshSpec(0);
+    const warm = { ...car.spec };
+    car.temp = 0.2;
+    car.refreshSpec(0);
+    expect(car.spec.gripClosed).toBeLessThan(warm.gripClosed * 0.8);
+    expect(car.spec.brake).toBeLessThan(warm.brake * 0.92);
+    expect(car.spec.accel).toBeLessThan(warm.accel);
+  });
+
+  it('starts a set fitted in a session cold, and one fitted in a stop of a race warm from the blankets', () => {
+    for (const c of makeSession('MNZ').cars) expect(c.temp).toBeLessThan(0.3);
+    const race = makeRace('MNZ');
+    for (const c of race.cars) expect(c.temp).toBeGreaterThan(0.9);
+    const car = race.humans[0]!.car;
+    car.temp = 1.3;
+    car.service('hard', TYRE_TEMP.stop);
+    expect(car.temp).toBe(TYRE_TEMP.stop);
+    expect(car.tyre).toBe('hard');
+  });
+
+  it('is warmed on an out lap by swinging the car from side to side, which the computer drivers do and a driver who only follows the road does not', () => {
+    const session = makeSession('SIL');
+    const atStart: number[] = [];
+    const seen = new Set<number>();
+    run(session, 220, () => {
+      for (const c of session.cars) {
+        if (c.human || seen.has(c.index) || c.quali!.lapStart < 0) continue;
+        seen.add(c.index);
+        atStart.push(c.temp);
+      }
+    });
+    expect(atStart.length).toBeGreaterThan(5);
+    expect(Math.min(...atStart)).toBeGreaterThan(0.75);
+
+    // A person's out lap, as far as the line, at the gentle pace of one who is in no hurry: following the road, or swinging the car on the straights as well.
+    const pt = new TrackPoint();
+    const outLap = (weave: boolean): number => {
+      const race = makeSession('SIL');
+      const me = race.humans[0]!.car;
+      const keys = race.humans[0]!.keys;
+      race.goOut(me);
+      let temp = -1;
+      run(race, 160, () => {
+        if (temp >= 0) return;
+        if (me.pitStage === 'none') {
+          drive(race, 0.5);
+          race.track.pointAt(me.loc.s + 500 * PACE, pt);
+          if (weave && me.speed > me.base.topSpeed * 0.35 && Math.abs(pt.kappa) < 1 / (2400 * PACE)) keys.stick = Math.max(-1, Math.min(1, (keys.stick ?? 0) + 0.75 * Math.sin((race.time * TAU) / 1.25)));
+        }
+        if (me.quali!.lapStart >= 0) temp = me.temp;
+      });
+      return temp;
+    };
+    const plain = outLap(false);
+    const swung = outLap(true);
+    expect(plain).toBeGreaterThan(0);
+    expect(plain).toBeLessThan(0.78);
+    expect(tempGrip(plain)).toBeLessThan(1);
+    expect(swung).toBeGreaterThan(plain + 0.12);
+  });
+});
+
+describe('slicks in the rain', () => {
+  const pushed = (tyre: 'medium' | 'wet', caution: number): number => {
+    const race = makeRace('SIL', { weather: 'rain', setup: { ...DEFAULT_RACE.setup, tyre } });
+    alone(race);
+    let spins = 0;
+    race.onEvent = (e) => {
+      if (e.type === 'spin' && e.cause === 'wet') spins++;
+    };
+    run(race, 200, () => drive(race, caution));
+    return spins;
+  };
+
+  it('makes a slick as loose as the road is wet, and a wet tyre never', () => {
+    const car = makeRace('MNZ').humans[0]!.car;
+    car.refreshSpec(0);
+    expect(car.loose).toBe(0);
+    car.refreshSpec(0.5);
+    expect(car.loose).toBe(0.5);
+    car.refreshSpec(1);
+    expect(car.loose).toBe(1);
+    expect(car.spec.brake).toBeLessThan(car.base.brake * 0.8);
+    car.tyre = 'wet';
+    car.refreshSpec(1);
+    expect(car.loose).toBe(0);
+  });
+
+  it('loses the rear of a driver who pushes slicks in a downpour, and not of one on wet tyres, nor of one who eases off', () => {
+    expect(pushed('medium', 0.95)).toBeGreaterThanOrEqual(2);
+    expect(pushed('wet', 0.95)).toBe(0);
+    expect(pushed('medium', 0.6)).toBeLessThanOrEqual(1);
+  });
+
+  it('keeps the computer drivers on slicks mostly on the road: a good deal slower than on wets, and rarely spinning', () => {
+    const laps = (tyre: 'medium' | 'wet', weather: 'dry' | 'rain'): { lap: number; spins: number; done: number } => {
+      const race = makeRace('SIL', { laps: 2, weather }, true);
+      // No pit lane to leave the tyres for: this is about the tyres. (The track is shared by every race on the circuit: it is given back.)
+      const pit = race.track.pit;
+      (race.track as { pit: unknown }).pit = null;
+      try {
+        for (const c of race.cars) c.tyre = c.startTyre = c.pitTyre = tyre;
+        let spins = 0;
+        race.onEvent = (e) => {
+          if (e.type === 'spin' && e.cause === 'wet') spins++;
+        };
+        run(race, 220);
+        const mean = race.cars.map((c) => (c.lapTimes.length ? c.lapTimes.reduce((a, b) => a + b, 0) / c.lapTimes.length : 0)).filter((t) => t > 0).sort((a, b) => a - b);
+        return { lap: mean[Math.floor(mean.length / 2)]!, spins: spins / race.cars.reduce((a, c) => a + c.lapTimes.length + 0.5, 0), done: race.cars.filter((c) => c.finished).length };
+      } finally {
+        (race.track as { pit: unknown }).pit = pit;
+      }
+    };
+    const dry = laps('medium', 'dry');
+    const wets = laps('wet', 'rain');
+    const slicks = laps('medium', 'rain');
+    expect(slicks.lap).toBeGreaterThan(wets.lap * 1.2);
+    expect(slicks.lap).toBeGreaterThan(dry.lap * 1.25);
+    expect(wets.lap).toBeLessThan(dry.lap * 1.15);
+    expect(slicks.spins).toBeLessThan(0.5);
+    expect(wets.spins).toBe(0);
+    expect(slicks.done).toBeGreaterThanOrEqual(20);
+  });
+});
+
+describe('a shower in the middle of a race', () => {
+  const rainy = (shower: number | null, laps: number, weather: 'dry' | 'rain' = 'dry') => {
+    const e = event('SIL');
+    const settings = { ...DEFAULT_RACE, laps, weather, time: 'day' as const };
+    return createRace(buildCircuit(e), settings, { night: false, weather, shower }, 7, { attract: true, spills: false });
+  };
+
+  it('begins dry, darkens the sky, rains and soaks the road: the grip goes with it, and the wings stay closed', () => {
+    const race = rainy(0.15, 3);
+    const events: string[] = [];
+    race.onEvent = (e) => {
+      if (e.type === 'weather') events.push(e.stage);
+    };
+    expect(race.wetness).toBe(0);
+    expect(race.rain).toBe(0);
+    expect(race.isWet).toBe(false);
+    const dryGrip = race.surface.roadGrip;
+    let last = 0;
+    let rising = true;
+    run(race, 130, () => {
+      if (race.wetness < last) rising = false;
+      last = race.wetness;
+    });
+    expect(events).toEqual(['warning', 'rain']);
+    expect(rising).toBe(true);
+    expect(race.wetness).toBe(1);
+    expect(race.rain).toBe(1);
+    expect(race.isWet).toBe(true);
+    expect(race.surface.roadGrip).toBeCloseTo(dryGrip * WEATHERS.rain.roadGrip, 3);
+    expect(race.cars.every((c) => c.aero < 0.01)).toBe(true);
+  });
+
+  it('has the computer drivers stop for wet tyres once the road is wet, and fit them, not all in the same moment', () => {
+    const race = rainy(0.12, 5);
+    const stops: number[] = [];
+    race.onEvent = (e) => {
+      if (e.type === 'pit' && e.stage === 'enter') stops.push(race.time);
+    };
+    run(race, 190);
+    expect(race.cars.filter((c) => c.tyre === 'wet').length).toBeGreaterThanOrEqual(18);
+    expect(race.cars.filter((c) => c.pitStage !== 'none' || c.pitStops > 0).length).toBe(22);
+    // Not a stop was made before the first drops fell.
+    expect(Math.min(...stops)).toBeGreaterThan(5);
+    expect(Math.max(...stops) - Math.min(...stops)).toBeGreaterThan(3);
+    expect(race.recommendedTyre(race.cars[0]!)).toBe('wet');
+  });
+
+  it('keeps to the rules: no shower in a race set to dry or already in the rain, nor in a session', () => {
+    const dry = rainy(null, 3);
+    run(dry, 90);
+    expect(dry.wetness).toBe(0);
+    const wet = rainy(0.2, 3, 'rain');
+    expect(wet.wetness).toBe(1);
+    expect(wet.showerAt).toBeNull();
+    const e = event('SIL');
+    const settings = { ...DEFAULT_RACE, weather: 'dry' as const, time: 'day' as const };
+    const session = createQualifying(buildCircuit(e), settings, { night: false, weather: 'dry', shower: 0.1 }, 7);
+    run(session, 120);
+    expect(session.wetness).toBe(0);
+    expect(session.showerAt).toBeNull();
   });
 });

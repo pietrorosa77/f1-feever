@@ -180,7 +180,7 @@ describe('a qualifying session', () => {
     const grid = race.gridFromSession();
     const e = event('MNZ');
     const settings = { ...DEFAULT_RACE, laps: 3, weather: 'dry' as const, time: 'day' as const };
-    const next = createRace(buildCircuit(e, settings.width), settings, conditionsFor(e, settings, 7), 7, { grid, spills: false });
+    const next = createRace(buildCircuit(e), settings, conditionsFor(e, settings, 7), 7, { grid, spills: false });
     next.cars.forEach((c) => expect(c.gridPos).toBe(grid.indexOf(c.index) + 1));
     alone(next);
   });
