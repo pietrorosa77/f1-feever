@@ -19,6 +19,8 @@ import { drawTouchControls, type TouchView } from './touchHud';
 import { TrackView, type ViewRect } from './trackView';
 
 const MAX_STEPS_PER_FRAME = 8;
+/** When the player has skipped to the results, how many milliseconds of a frame the rest of the race may take. */
+const SKIP_MS = 10;
 /** A frame that took longer than this (milliseconds) was a slow one. */
 const SLOW_FRAME_MS = 24;
 /** Tyre marks are printed into the ground this often (seconds): in batches, so a frame is not spent on every car's marks. */
@@ -155,7 +157,7 @@ export class RaceView {
   /** Puts the player's car back on the road (the reset key). */
   requestReset(): void {
     const car = this.race.humans[0]?.car;
-    if (!car || this.race.phase !== 'running' || this.resetCooldown > 0 || car.pitStage !== 'none' || car.finished) return;
+    if (!car || this.race.phase !== 'running' || this.resetCooldown > 0 || car.pitStage !== 'none' || car.finished || car.out !== null) return;
     this.race.respawn(car);
     this.resetCooldown = 4;
     this.snapCamera();
@@ -197,13 +199,14 @@ export class RaceView {
   /** The confirm key: skips to the results once the race is over for the player; in a session it ends it, asking twice so that a slip costs nothing. */
   confirm(): void {
     const race = this.race;
+    if (race.skipping) return;
     if (race.humansDone) {
-      race.skip();
+      race.skipAhead();
       return;
     }
     if (!race.canEndSession) return;
     if (this.endAsked > 0) {
-      race.skip();
+      race.skipAhead();
       return;
     }
     this.endAsked = 3;
@@ -222,16 +225,25 @@ export class RaceView {
 
     this.accumulator += dt;
     let steps = 0;
-    while (this.accumulator >= SIM_DT && steps < MAX_STEPS_PER_FRAME) {
-      this.race.step(SIM_DT);
-      this.accumulator -= SIM_DT;
-      steps++;
+    if (this.race.skipping) {
+      // The player skipped to the results: the rest of the race is run on, as much as a frame can spare.
+      this.race.advance(SKIP_MS);
+      this.accumulator = 0;
+    } else {
+      while (this.accumulator >= SIM_DT && steps < MAX_STEPS_PER_FRAME) {
+        this.race.step(SIM_DT);
+        this.accumulator -= SIM_DT;
+        steps++;
+      }
+      if (steps === MAX_STEPS_PER_FRAME) this.accumulator = 0;
     }
-    if (steps === MAX_STEPS_PER_FRAME) this.accumulator = 0;
     this.alpha = this.accumulator / SIM_DT;
 
-    this.updateFollow(dt);
-    this.updateCamera(dt);
+    // While the rest of the race is run on, the picture stays where it is: the cars go by far faster than the ground can be drawn for them.
+    if (!this.race.skipping) {
+      this.updateFollow(dt);
+      this.updateCamera(dt);
+    }
     this.fx.update(dt, this.race, [this.view], this.trackView.theme.shoulder);
     if (this.race.phase === 'running') this.fx.emitAir(dt, this.follow, this.view);
     this.skidClock += dt;
@@ -244,19 +256,22 @@ export class RaceView {
     this.updateDriverState(dt);
   }
 
-  /** Whoever plays is followed; with nobody at the controls the view goes from one of the leading cars to the next. */
+  /**
+   * Whoever plays is followed, until the car is out of the race and the marshals have taken it away: then the car at the front is.
+   * With nobody at the controls the view goes from one of the leading cars to the next.
+   */
   private updateFollow(dt: number): void {
     const human = this.race.humans[0];
-    if (human) {
+    if (human && !human.car.gone) {
       this.follow = human.car;
       return;
     }
     this.followAge += dt;
-    if (this.followAge > FOLLOW_EVERY || this.follow.finished) {
+    if (this.followAge > FOLLOW_EVERY || this.follow.finished || this.follow.gone || (human && this.follow === human.car)) {
       const order = this.race.order;
-      const front = order.filter((c) => !c.finished).slice(0, 6);
+      const front = order.filter((c) => !c.finished && c.out === null).slice(0, 6);
       const at = Math.max(0, front.indexOf(this.follow));
-      this.follow = front[(at + 1) % Math.max(1, front.length)] ?? order[0] ?? this.follow;
+      this.follow = front[(at + 1) % Math.max(1, front.length)] ?? order.find((c) => !c.gone) ?? this.follow;
       this.followAge = 0;
     }
   }
@@ -329,7 +344,7 @@ export class RaceView {
     near.length = 0;
     if (race.phase !== 'over') {
       for (const car of race.cars) {
-        if (car === f) continue;
+        if (car === f || car.gone || car.out !== null) continue;
         const dx = car.x - f.x;
         const dy = car.y - f.y;
         const d2 = dx * dx + dy * dy;
@@ -387,7 +402,7 @@ export class RaceView {
   private updateDriverState(dt: number): void {
     const f = this.follow;
     const race = this.race;
-    if (race.phase !== 'running' || f.finished || f.pitStage !== 'none') {
+    if (race.phase !== 'running' || f.finished || f.pitStage !== 'none' || f.out !== null) {
       this.wrongTimer = 0;
       this.stuckTimer = 0;
       return;
@@ -422,6 +437,8 @@ export class RaceView {
   }
 
   private onEvent(e: RaceEvent): void {
+    // While the rest of the race is run on at once, nobody is told about it.
+    if (this.race.skipping) return;
     this.fx.handle(e);
     const a = this.audio;
     const cars = this.race.cars;
@@ -530,6 +547,20 @@ export class RaceView {
       case 'penalty': {
         const car = cars[e.car]!;
         if (car === this.follow && car.human) this.say(`+${e.seconds} s PENALTY  -  NO PIT STOP MADE`, '#ff6b5a', 4);
+        break;
+      }
+      case 'out': {
+        const car = cars[e.car]!;
+        const session = this.race.kind === 'qualifying';
+        const why = e.reason === 'wheel' ? 'A WHEEL HAS COME OFF' : e.reason === 'steering' ? 'THE STEERING HAS BROKEN' : 'OUT OF FUEL';
+        const s = this.spatial(e.x, e.y);
+        if (e.reason !== 'fuel') a?.play('wall', { volume: Math.max(0.3, s.volume), pan: s.pan });
+        if (car === this.follow && car.human) {
+          this.shake(e.reason === 'fuel' ? 0 : 10);
+          this.announce({ text: session ? 'OUT OF THE SESSION' : 'YOU ARE OUT', sub: why, color: '#ff5a4a', ttl: 6, pop: true });
+        } else {
+          this.say(`${car.entry.driver.code}  OUT  -  ${e.reason === 'wheel' ? 'WHEEL' : e.reason === 'steering' ? 'STEERING' : 'NO FUEL'}`, '#ff8a6a', 3.4);
+        }
         break;
       }
       case 'flag':
@@ -643,7 +674,7 @@ export class RaceView {
       feed: this.feed,
       banner: this.banner,
       showHints: !!human && (this.hintTimer > 0 || race.phase === 'countdown'),
-      skipHint: race.humansDone && race.phase === 'running',
+      skipHint: race.humansDone && race.phase === 'running' && !race.skipping,
       wrongWay: this.wrongTimer > 0.8,
       stuckHint: this.stuckTimer > 3,
       autoBrake: !!human && human.assisting > 0,
@@ -694,6 +725,8 @@ export class RaceView {
     const bridge = this.race.track.bridge;
     const high: Car[] = [];
     for (const car of this.drawOrder) {
+      // A wreck that the marshals have taken away is not there.
+      if (car.gone) continue;
       const p = this.interpolated(car);
       if (!this.visible(view, p.x, p.y, 120)) continue;
       if (bridge && this.onBridge(car)) {
@@ -747,7 +780,7 @@ export class RaceView {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     for (const car of this.drawOrder) {
-      if (car === f) continue;
+      if (car === f || car.gone) continue;
       // A car under a bridge is hidden by the deck, and its name would be left floating on it.
       if (this.underBridge(car)) continue;
       // A car parked in its bay in a session is named by its garage: no tag.
@@ -761,14 +794,14 @@ export class RaceView {
       const x = p.x;
       const y = p.y - car.spec.length * 0.5 - 14 * px;
       ctx.globalAlpha = 0.9 * clamp(1.6 - d / TAG_RANGE, 0, 1);
-      ctx.fillStyle = 'rgba(8,10,18,0.78)';
+      ctx.fillStyle = car.out !== null ? 'rgba(170,30,24,0.9)' : 'rgba(8,10,18,0.78)';
       ctx.beginPath();
       ctx.roundRect(x - w / 2, y - h / 2, w, h, h / 2);
       ctx.fill();
       ctx.fillStyle = car.color;
       ctx.fillRect(x - w / 2 + 2 * px, y - h / 2 + 2.5 * px, 2.5 * px, h - 5 * px);
       ctx.fillStyle = '#ffffff';
-      ctx.fillText(car.entry.driver.code, x + 2 * px, y + 0.5 * px);
+      ctx.fillText(car.out !== null ? 'OUT' : car.entry.driver.code, x + 2 * px, y + 0.5 * px);
     }
     ctx.restore();
   }
@@ -788,7 +821,7 @@ export class RaceView {
     if (car.invuln > 0 && Math.floor(this.time * 12) % 2 === 0) ctx.globalAlpha = 0.45;
     // The flame of the battery boost goes under the car, so that the tail hides its root.
     if (car.boost > 0.12 && car.pitStage === 'none') drawBoostFlame(ctx, car.spec.length, car.boost, car.overtake);
-    drawCarSprite(ctx, look, car.steerVis, TYRES[car.tyre].color);
+    drawCarSprite(ctx, look, car.steerVis, TYRES[car.tyre].color, undefined, car.lostWheel);
     if (car.aero > 0.04) this.drawWings(ctx, car);
     this.drawRearLights(ctx, car);
     if (car.flash > 0) {

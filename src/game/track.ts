@@ -1,5 +1,5 @@
 import { clamp } from '../core/math';
-import { CAR_MODEL, type SceneryKind, type ThemeId } from './data';
+import { CAR_MODEL, GRID_LAYOUT, type SceneryKind, type ThemeId } from './data';
 
 export interface SceneryItem {
   x: number;
@@ -91,10 +91,6 @@ export interface TrackArrays {
 
 const LOCATE_BACK = 10;
 const LOCATE_FWD = 18;
-/** The grid: the first row is this far behind the line, the rows are this far apart, and the second column is this far behind the first. */
-const GRID_FIRST = CAR_MODEL.length * 0.75;
-const GRID_ROW = CAR_MODEL.length * 1.2;
-const GRID_STAGGER = CAR_MODEL.length * 0.6;
 
 export class Track {
   readonly n: number;
@@ -302,14 +298,15 @@ export class Track {
     return out;
   }
 
-  /** Starting grid slot k (0 = pole position), two columns staggered behind the line, a car and a half of road between the rows. */
+  /** Starting grid slot k (0 = pole position): two columns, the second half a row behind the first, in the middle of the road (see `GRID_LAYOUT`). */
   gridSlot(k: number): { x: number; y: number; angle: number; s: number } {
     const row = k >> 1;
     const col = k & 1;
-    const back = GRID_FIRST + row * GRID_ROW + (col === 1 ? GRID_STAGGER : 0);
+    const g = GRID_LAYOUT;
+    const back = CAR_MODEL.length * (g.first + row * g.row + (col === 1 ? g.stagger : 0));
     const p = this.pointAt(this.length - back, new TrackPoint());
-    // The two columns keep to the middle of the road, a car and a quarter either side of the line: the road is far wider than the grid needs.
-    const lateral = (col === 0 ? 1 : -1) * Math.min(p.hw * 0.36, CAR_MODEL.width * 1.25);
+    // The two columns keep to the middle of the road: the road is far wider than the grid needs.
+    const lateral = (col === 0 ? 1 : -1) * Math.min(p.hw * 0.5, CAR_MODEL.width * g.across);
     return {
       x: p.x + p.nx * lateral,
       y: p.y + p.ny * lateral,

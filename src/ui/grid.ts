@@ -6,7 +6,7 @@ import { formatLap } from '../render/hud';
 import { h } from './dom';
 import { Menu } from './menu';
 import { holderText } from './records';
-import { place } from './results';
+import { place, WHY_OUT } from './results';
 import type { AppApi, RecordNote, Screen } from './types';
 
 /** What the grid screen shows: how the qualifying session ended. */
@@ -38,7 +38,7 @@ export function createGridScreen(app: AppApi, data: GridData): Screen {
       'tr',
       { class: code === data.driver ? 'me' : '' },
       h('td', { class: 'pos' }, String(r.position)),
-      h('td', null, chip(r.color), h('span', { class: 'name' }, r.fullName)),
+      h('td', null, chip(r.color), h('span', { class: 'name' }, r.fullName), r.out ? h('span', { class: 'tag pen' }, WHY_OUT[r.out].tag) : null),
       h('td', { class: 'dim car' }, r.team),
       h('td', { class: Number.isFinite(r.best) ? '' : 'dim' }, Number.isFinite(r.best) ? formatLap(r.best) : 'NO TIME'),
       h('td', { class: 'dim gap' }, gapText(r.best, pole.best)),
@@ -60,6 +60,7 @@ export function createGridScreen(app: AppApi, data: GridData): Screen {
   const rec = data.record;
   if (rec?.broken) notes.push(h('p', { class: 'note earned' }, rec.record.you ? '★ NEW TRACK RECORD' : '★ NEW TRACK RECORD  (SET BY A COMPUTER DRIVER)', h('small', null, `${formatLap(rec.record.time)}  ·  ${holderText(rec.record)}`)));
   if (mine.position === 1) notes.push(h('p', { class: 'note earned' }, '★ POLE POSITION', h('small', null, formatLap(mine.best))));
+  else if (mine.out) notes.push(h('p', { class: 'note' }, '✖ OUT OF THE SESSION', h('small', null, `${WHY_OUT[mine.out].long}${Number.isFinite(mine.best) ? '' : ': you start from the back of the grid'}`)));
   else if (!Number.isFinite(mine.best)) notes.push(h('p', { class: 'note' }, 'NO TIME SET', h('small', null, 'you start from the back of the grid')));
 
   const payout = h(
@@ -75,6 +76,10 @@ export function createGridScreen(app: AppApi, data: GridData): Screen {
     ...notes,
     h('div', { class: 'actions' }, start, quit),
   );
+
+  // A player who starts far down the grid has the row out of sight: the table is scrolled to it once the screen is up.
+  const mineRow = rows.find((row) => row.classList.contains('me'));
+  if (mineRow) requestAnimationFrame(() => mineRow.scrollIntoView({ block: 'nearest' }));
 
   const el = h(
     'div',

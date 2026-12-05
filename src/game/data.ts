@@ -410,14 +410,59 @@ export const WING_LEVELS = ['LOW DRAG', 'BALANCED', 'HIGH DOWNFORCE'] as const;
 export const SPRING_LEVELS = ['SOFT', 'BALANCED', 'STIFF'] as const;
 export const WING_BLURBS = ['top speed, but the car slides', 'the middle road', 'grip in the corners, but slow on the straights'] as const;
 export const SPRING_BLURBS = ['forgiving on the kerbs and the grass', 'the middle road', 'sharp on the road, harsh off it'] as const;
+/** The fuel a car starts a race with: the quickest has no room for a mistake, the heaviest needs none. */
+export const FUEL_LEVELS = ['LEAN', 'STANDARD', 'FULL'] as const;
+export const FUEL_BLURBS = ['the quickest: only just enough, so lift and coast', 'enough for the race at an ordinary pace', 'plenty to push all the way, but the car is heavy'] as const;
 
 export interface Setup {
   tyre: TyreId;
   /** 0, 1 or 2: an index into `WING_LEVELS`. */
   wing: number;
   spring: number;
+  /** 0, 1 or 2: an index into `FUEL_LEVELS`, the load of fuel the car starts a race with. */
+  fuel: number;
 }
-export const DEFAULT_SETUP: Setup = { tyre: 'medium', wing: 1, spring: 1 };
+export const DEFAULT_SETUP: Setup = { tyre: 'medium', wing: 1, spring: 1, fuel: 1 };
+
+/* -------------------------------------------------------------------- fuel */
+
+/**
+ * Fuel is counted in laps: one is what a car burns going once round a circuit flat out. A car burns it by the distance it covers, a
+ * good deal less with its foot off the throttle (`idle` is what a lap costs then, as a share of a flat-out one) and more with the
+ * battery deployed (`boost`), so a driver who lifts and coasts into the corners makes it last. `perLap` is what an ordinary lap
+ * burns: a race is planned in laps of it. Fuel is weight: the more a car carries the slower it is, and the worse it brakes and pulls
+ * away (`weight` is what a race's worth takes from the car, the acceleration most), and it quickens as the fuel burns. There is no
+ * refuelling: a car that runs dry stops where it is, and is out of the race, or of the session.
+ */
+export const FUEL = {
+  idle: 0.45,
+  boost: 0.25,
+  /** What a lap burns for a person who keeps his foot down: a race is planned in laps of it. A computer driver is smoother, and burns `aiLap`. */
+  perLap: 1,
+  aiLap: 0.86,
+  /** The laps the race is planned for besides its own: the run from the grid to the line. */
+  start: 0.1,
+  weight: 0.1,
+  /** The loads a player can pick (see `FUEL_LEVELS`), as a share of what the race needs at an ordinary pace. */
+  levels: [0.9, 1, 1.15],
+  /** What a computer driver takes over what the race needs: the most, and the least (the better the driver, the less). */
+  margin: { most: 0.1, least: 0.03 },
+  /** A session: the laps of fuel a car goes out with, and the load its weight is counted against (a session is run light). */
+  session: { laps: 4.5, ref: 18 },
+} as const;
+
+/**
+ * What a hard enough knock does to a car: it tears off a wheel or breaks the steering, and the car cannot go on. The chance is nothing
+ * below `from` (the speed of the impact, against a barrier or another car) and certain from `to`; a car whose armour is gone breaks
+ * `hurt` times more easily than a new one. A knock from the front breaks the steering, one from the side or the back a wheel. A wreck
+ * stays on the road for `clear` seconds, and then the marshals take it away.
+ */
+export const BREAK = {
+  wall: { from: 360 * PACE, to: 480 * PACE },
+  car: { from: 370 * PACE, to: 520 * PACE },
+  hurt: 1.5,
+  clear: 6,
+} as const;
 
 /* -------------------------------------------------------------- difficulty */
 
@@ -441,3 +486,14 @@ export const DIFFICULTY_ORDER: Difficulty[] = ['club', 'sport', 'pro'];
 export const LAP_CHOICES = [3, 5, 8, 12] as const;
 export const POINTS_TABLE = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1];
 export const pointsFor = (position: number): number => POINTS_TABLE[position - 1] ?? 0;
+
+/* -------------------------------------------------------------- the grid */
+
+/**
+ * The starting grid, in cars: how far the first row is behind the line, how far the rows are from one another, how far the second
+ * column is behind the first (half a row, so that the cars do not sit side by side), and how far each column is from the middle of
+ * the road, in widths of a car. The road is eight and a half cars across: the grid needs room to pull away without touching. `delay`
+ * is how much later, in seconds, each row pulls away than the one before it (a field does not leave all at once, and a car late on
+ * the throttle is not run into by the one behind): the computer drivers wait for it.
+ */
+export const GRID_LAYOUT = { first: 1, row: 2.2, stagger: 1.1, across: 2.1, delay: 0.06 };

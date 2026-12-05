@@ -1,5 +1,5 @@
 import { clamp } from '../core/math';
-import { AERO, CAR_INERTIA, CAR_MODEL, COMPOUND, DRAFT, ERS, LOOSE, PACE, TYRES, TYRE_TEMP, tempGrip, type Setup, type TyreId } from './data';
+import { AERO, CAR_INERTIA, CAR_MODEL, COMPOUND, DRAFT, ERS, FUEL, LOOSE, PACE, TYRES, TYRE_TEMP, tempGrip, type Setup, type TyreId } from './data';
 import type { QualiState } from './qualifying';
 import type { Entry } from './roster';
 import { TrackLocation } from './track';
@@ -112,6 +112,9 @@ const MIN_HEALTH = 0.04;
  */
 export type PitStage = 'none' | 'garage' | 'park' | 'in' | 'service' | 'out';
 
+/** Why a car cannot go on: a wheel torn off, the steering broken by a knock, or no fuel left. */
+export type OutReason = 'wheel' | 'steering' | 'fuel';
+
 export class Car {
   readonly index: number;
   readonly entry: Entry;
@@ -153,6 +156,15 @@ export class Car {
   hp: number;
   /** How much of the slipstream of the car ahead the car is in, from 0 to 1. */
   draft = 0;
+  /** The fuel in the tank, in laps (see `FUEL`), and the load its weight is counted against: what the race needs, or a session's load. */
+  fuel = 0;
+  fuelRef = 1;
+  /** Why the car cannot go on (null while it can), the seconds since it could not, and whether the marshals have taken it away. */
+  out: OutReason | null = null;
+  outTime = 0;
+  gone = false;
+  /** The wheel torn off (0 front left, 1 front right, 2 rear left, 3 rear right), or -1 when none was. */
+  lostWheel = -1;
   /** Seconds the car has been sliding sideways: the rear light flares and the wheels squeal. */
   slide = 0;
   /** Seconds left of the flash after a knock. */
@@ -252,7 +264,7 @@ export class Car {
     return clamp(this.hp / this.base.maxHp, 0, 1);
   }
 
-  /** Takes some armour off the car: it never goes below a sliver, so a knocked car limps on instead of being wrecked. */
+  /** Takes some armour off the car: it never goes below a sliver, so a knock that is not a bad one leaves a car that limps on. */
   hurt(amount: number): void {
     if (amount <= 0) return;
     this.hp = Math.max(this.base.maxHp * MIN_HEALTH, this.hp - amount);
@@ -260,18 +272,38 @@ export class Car {
   }
 
   /**
-   * What the tyres, their temperature, the damage, the wet road and the wings leave of the car's grip, speed and acceleration (called
-   * every step before the car moves). `wet` is how wet the road is, from 0 to 1.
+   * The car cannot go on: a knock tore a wheel off it or broke its steering, or the tank is empty. It is handed over to the race, which
+   * lets it roll to a stop and takes it off the road. A wheel torn off sends the car spinning one way or the other (`dir`).
+   */
+  breakDown(reason: OutReason, dir: 1 | -1 = 1, wheel = -1): void {
+    if (this.out) return;
+    this.out = reason;
+    this.outTime = 0;
+    this.lostWheel = reason === 'wheel' ? wheel : -1;
+    this.pitWant = false;
+    this.boost = 0;
+    this.overtake = false;
+    this.input = { throttle: 0, brake: 0, steer: 0, boost: false };
+    if (reason !== 'fuel') this.hp = this.base.maxHp * MIN_HEALTH;
+    if (reason === 'wheel') this.startSpin(dir, 1.3, 7);
+    this.flash = 0.4;
+  }
+
+  /**
+   * What the tyres, their temperature, the damage, the wet road, the wings and the fuel on board leave of the car's grip, speed and
+   * acceleration (called every step before the car moves). `wet` is how wet the road is, from 0 to 1.
    */
   refreshSpec(wet: number): void {
     const t = TYRES[this.tyre];
     const damage = 1 - this.health;
+    // A heavy car is slower, brakes worse and pulls away worse, and quickens as the fuel burns off (see `FUEL`).
+    const heavy = FUEL.weight * Math.min(1.4, Math.max(0, this.fuel / this.fuelRef));
     // A slick on a wet road is loose: it has little grip and the rear goes (see `integrate`). A wet tyre is not.
     const loose = this.tyre === 'wet' ? 0 : wet;
     this.loose = loose;
     this.tempGrip = tempGrip(this.temp, wet);
     const tyre = t.dry + (t.rain - t.dry) * wet;
-    const grip = tyre * this.tempGrip * (1 - 0.27 * this.wear * this.wear) * (1 - 0.16 * this.dirt) * (1 - 0.14 * damage);
+    const grip = tyre * this.tempGrip * (1 - 0.27 * this.wear * this.wear) * (1 - 0.16 * this.dirt) * (1 - 0.14 * damage) * (1 - 0.3 * heavy);
     // Against what the right tyre has in this weather (a dry set on a dry road, a wet set in the rain), the brakes and the traction
     // keep this much: a soft set stops later than a hard one, and a wet set on a dry road, or a slick in the rain, hardly bites.
     const fit = tyre / (1 + (TYRES.wet.rain - 1) * wet);
@@ -280,10 +312,10 @@ export class Car {
     const open = this.aero;
     this.spec.gripClosed = this.base.grip * grip;
     this.spec.grip = this.spec.gripClosed * (1 - AERO.xGrip * open);
-    this.spec.topSpeed = this.base.topSpeed * (1 - 0.2 * damage ** 1.3) * (1 - 0.03 * this.wear) * (1 + AERO.xTop * open) * (1 - LOOSE.top * loose);
+    this.spec.topSpeed = this.base.topSpeed * (1 - 0.2 * damage ** 1.3) * (1 - 0.03 * this.wear) * (1 + AERO.xTop * open) * (1 - LOOSE.top * loose) * (1 - 0.25 * heavy);
     // Cold tyres, and slicks on a wet road, pull away and stop worse.
-    this.spec.accel = this.base.accel * (1 - 0.24 * damage) * (0.7 + 0.3 * this.tempGrip) * (1 - (1 - LOOSE.accel) * loose) * bite(COMPOUND.accel);
-    this.spec.brake = this.base.brake * (1 - 0.06 * this.wear) * (1 - 0.08 * damage) * (1 - AERO.xBrake * open) * (0.55 + 0.45 * this.tempGrip) * (1 - (1 - LOOSE.brake) * loose) * bite(COMPOUND.brake);
+    this.spec.accel = this.base.accel * (1 - 0.24 * damage) * (0.7 + 0.3 * this.tempGrip) * (1 - (1 - LOOSE.accel) * loose) * bite(COMPOUND.accel) * (1 - 1.4 * heavy);
+    this.spec.brake = this.base.brake * (1 - 0.06 * this.wear) * (1 - 0.08 * damage) * (1 - AERO.xBrake * open) * (0.55 + 0.45 * this.tempGrip) * (1 - (1 - LOOSE.brake) * loose) * bite(COMPOUND.brake) * (1 - 0.9 * heavy);
     this.spec.steer = this.base.steer * (1 - 0.05 * damage);
   }
 
@@ -395,7 +427,8 @@ export class Car {
       }
     }
     if (throttle <= 0 && brake <= 0) {
-      const decel = Math.min(Math.abs(vf), (60 * PACE + 0.25 * Math.abs(vf)) * dt);
+      // A car that cannot go on rolls to a stop a good deal quicker than one that is only coasting.
+      const decel = Math.min(Math.abs(vf), (60 * PACE + 0.25 * Math.abs(vf)) * (this.out ? 2.4 : 1) * dt);
       vf -= Math.sign(vf) * decel;
     }
     a -= extraDrag * vf;

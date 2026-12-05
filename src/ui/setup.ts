@@ -5,6 +5,8 @@ import { buildCircuit } from '../game/circuit';
 import {
   DIFFICULTIES,
   DIFFICULTY_ORDER,
+  FUEL_BLURBS,
+  FUEL_LEVELS,
   LAP_CHOICES,
   SPRING_BLURBS,
   SPRING_LEVELS,
@@ -224,6 +226,15 @@ export function createSetupScreen(app: AppApi, startMode: SetupMode): Screen {
       app.sfx('move');
     },
   );
+  const fuelSel: Selector = selector(
+    'FUEL LOAD',
+    () => [h('strong', null, FUEL_LEVELS[race.setup.fuel]!), h('small', null, FUEL_BLURBS[race.setup.fuel]!)],
+    (d) => {
+      race.setup.fuel = wrap(race.setup.fuel, d, FUEL_LEVELS.length);
+      fuelSel.refresh();
+      app.sfx('move');
+    },
+  );
 
   const start = (): void => {
     app.sfx('select');
@@ -277,6 +288,7 @@ export function createSetupScreen(app: AppApi, startMode: SetupMode): Screen {
   menu.add({ el: tyreSel.el, ...arrows(tyreSel) });
   menu.add({ el: wingSel.el, ...arrows(wingSel) });
   menu.add({ el: springSel.el, ...arrows(springSel) });
+  menu.add({ el: fuelSel.el, ...arrows(fuelSel) });
   menu.add({ el: startBtn, onActivate: start });
   menu.add({ el: backBtn, onActivate: goBack });
 
@@ -290,7 +302,7 @@ export function createSetupScreen(app: AppApi, startMode: SetupMode): Screen {
     circuitSel.el.style.display = quick ? '' : 'none';
     trackCard.style.display = quick ? '' : 'none';
     seasonNote.style.display = quick ? 'none' : '';
-    for (const sel of [modeSel, teamSel, driverSel, circuitSel, lapsSel, qualiSel, diffSel, timeSel, weatherSel, tyreSel, wingSel, springSel]) sel.refresh();
+    for (const sel of [modeSel, teamSel, driverSel, circuitSel, lapsSel, qualiSel, diffSel, timeSel, weatherSel, tyreSel, wingSel, springSel, fuelSel]) sel.refresh();
     refreshCar();
     if (quick) refreshTrack();
   };
@@ -322,6 +334,7 @@ export function createSetupScreen(app: AppApi, startMode: SetupMode): Screen {
           tyreSel.el,
           wingSel.el,
           springSel.el,
+          fuelSel.el,
           h('div', { class: 'actions' }, startBtn, backBtn),
         ),
       ),

@@ -13,6 +13,8 @@ export interface RoundRecord {
   fastest: string;
   weather: Weather;
   night: boolean;
+  /** The drivers who did not finish (a wheel torn off, the steering broken, no fuel): they are at the back of the order, and score nothing. */
+  out?: string[];
 }
 
 /** A championship: 23 Grands Prix in the order of the real calendar, for one driver and one car setup. */
@@ -38,11 +40,17 @@ const liveCodes = (): Set<string> => new Set(GRID.map((e) => e.driver.code));
 const isOrder = (order: unknown, codes: ReadonlySet<string>): order is string[] =>
   Array.isArray(order) && order.length === codes.size && new Set(order).size === codes.size && order.every((c) => typeof c === 'string' && codes.has(c));
 
+/** The drivers of a result who did not finish, as the season keeps them: nobody at all, and then nothing is kept. */
+const outOf = (codes: ReadonlySet<string>, out: unknown): { out?: string[] } => {
+  const list = Array.isArray(out) ? [...new Set(out.filter((c): c is string => typeof c === 'string' && codes.has(c)))] : [];
+  return list.length ? { out: list } : {};
+};
+
 /** Adds a Grand Prix to the season. It refuses a result that is not a full grid, or a season that is over. */
 export function recordRound(season: Season, record: RoundRecord): Season {
   const codes = liveCodes();
   if (seasonOver(season) || !isOrder(record.order, codes) || !codes.has(record.fastest)) throw new Error('That result does not belong to the next Grand Prix.');
-  return { ...season, rounds: [...season.rounds, { order: record.order.slice(), fastest: record.fastest, weather: record.weather, night: record.night }] };
+  return { ...season, rounds: [...season.rounds, { order: record.order.slice(), fastest: record.fastest, weather: record.weather, night: record.night, ...outOf(codes, record.out) }] };
 }
 
 /**
@@ -56,7 +64,7 @@ export function decodeSeason(value: unknown, codes: ReadonlySet<string> = liveCo
   const rounds: RoundRecord[] = [];
   for (const r of v.rounds as Partial<RoundRecord>[]) {
     if (!r || !isOrder(r.order, codes) || typeof r.fastest !== 'string' || !codes.has(r.fastest)) return null;
-    rounds.push({ order: r.order.slice(), fastest: r.fastest, weather: r.weather === 'rain' ? 'rain' : 'dry', night: r.night === true });
+    rounds.push({ order: r.order.slice(), fastest: r.fastest, weather: r.weather === 'rain' ? 'rain' : 'dry', night: r.night === true, ...outOf(codes, r.out) });
   }
   return { version: SEASON_VERSION, seed: v.seed, settings: cleanRace(v.settings, codes), rounds };
 }
@@ -73,6 +81,8 @@ export function driverStandings(season: Season): DriverScore[] {
   const table = new Map<string, DriverScore>(GRID.map((e) => [e.driver.code, { code: e.driver.code, points: 0, wins: 0, podiums: 0 }]));
   for (const round of season.rounds) {
     round.order.forEach((code, i) => {
+      // A driver who did not finish scores nothing, wherever the order has put him.
+      if (round.out?.includes(code)) return;
       const row = table.get(code)!;
       row.points += POINTS_TABLE[i] ?? 0;
       if (i === 0) row.wins++;

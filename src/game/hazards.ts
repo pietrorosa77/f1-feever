@@ -35,6 +35,8 @@ export const DEBRIS_RADIUS = CAR_MODEL.width * 0.26;
 const SPILL_LIFE = 40;
 const DRIP_LIFE = 20;
 const DEBRIS_LIFE = 14;
+/** A wheel that came off a car stays on the road this long. */
+const WHEEL_LIFE = 20;
 const MAX_OIL = 6;
 const MAX_DEBRIS = 24;
 /** A car whose armour is below this share leaves a drip of oil every so often. */
@@ -138,7 +140,7 @@ export class HazardField {
 
   /** A badly damaged car leaves a drip of oil behind it every so often. */
   private leak(race: Race, car: Car, dt: number): void {
-    if (car.health >= LEAK_HEALTH || car.pitStage !== 'none' || car.speed < 120 * PACE) {
+    if (car.health >= LEAK_HEALTH || car.pitStage !== 'none' || car.speed < 120 * PACE || car.gone) {
       this.leaks[car.index] = 0;
       return;
     }
@@ -155,7 +157,7 @@ export class HazardField {
 
   /** Whatever the car is driving over spins it, or breaks it a little more. */
   private drive(race: Race, car: Car): void {
-    if (car.pitStage !== 'none' || car.invuln > 0 || car.slick > 0 || car.spin > 0 || car.speed < 40 * PACE) return;
+    if (car.pitStage !== 'none' || car.invuln > 0 || car.slick > 0 || car.spin > 0 || car.speed < 40 * PACE || car.out !== null) return;
     const hx = car.endX(1);
     const hy = car.endY(1);
     const tx = car.endX(-1);
@@ -181,6 +183,20 @@ export class HazardField {
       race.emit({ type: 'spin', car: car.index, cause: h.kind, x: h.x, y: h.y });
       return;
     }
+  }
+
+  /**
+   * A wheel torn off a car lies on the road a little behind the place where the car lost it, black, and as big as a piece of car and
+   * more: it spins whoever drives over it, as any other piece does.
+   */
+  dropWheel(car: Car): void {
+    const side = car.lostWheel >= 0 && car.lostWheel % 2 === 0 ? -1 : 1;
+    const back = car.spec.length * 0.9;
+    const c = Math.cos(car.angle);
+    const s = Math.sin(car.angle);
+    const x = car.x - c * back - s * side * car.spec.width * 0.9;
+    const y = car.y - s * back + c * side * car.spec.width * 0.9;
+    this.add('debris', x, y, DEBRIS_RADIUS * 1.5, WHEEL_LIFE, '#15151a');
   }
 
   /**

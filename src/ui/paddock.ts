@@ -2,7 +2,7 @@ import type { Action } from '../core/input';
 import { kmLabel } from '../game/calendar';
 import { buildCircuit } from '../game/circuit';
 import { ROUNDS } from '../game/championship';
-import { SPRING_BLURBS, SPRING_LEVELS, TYRES, TYRE_ORDER, WING_BLURBS, WING_LEVELS } from '../game/data';
+import { FUEL_BLURBS, FUEL_LEVELS, SPRING_BLURBS, SPRING_LEVELS, TYRES, TYRE_ORDER, WING_BLURBS, WING_LEVELS } from '../game/data';
 import { RETIRE_AGE, entryFor } from '../game/roster';
 import { drawTrackPreview } from '../render/preview';
 import { carPreviewUrl, helmetUrl, lookOf } from '../render/sprites';
@@ -58,6 +58,7 @@ export function createPaddockScreen(app: AppApi): Screen {
     (conditions.weather === 'rain' ? 'The road is wet: only WET tyres grip. A slick is a third slower or worse, and it spins.' : 'A dry road: SOFT grips most, HARD lasts longest, and WET tyres are slow and melt.') +
       (conditions.weather === 'dry' && info.settings.weather === 'auto' ? ' Keep an eye on the sky: a shower can come.' : '') +
       (info.settings.laps >= 2 ? ' A pit stop for tyres is compulsory.' : '') +
+      ' There is no refuelling: a lean load is quicker, but run dry and you are out.' +
       (info.settings.qualifying === 'full' ? ' Qualifying comes first: warm the tyres on the out lap, and the grid is made from the lap times.' : ''),
   );
 
@@ -96,6 +97,16 @@ export function createPaddockScreen(app: AppApi): Screen {
       app.sfx('move');
     },
   );
+  const fuelSel: Selector = selector(
+    'FUEL LOAD',
+    () => [h('strong', null, FUEL_LEVELS[setup.fuel]!), h('small', null, FUEL_BLURBS[setup.fuel]!)],
+    (d) => {
+      setup.fuel = wrap(setup.fuel, d, FUEL_LEVELS.length);
+      fuelSel.refresh();
+      app.setSeasonSetup(setup);
+      app.sfx('move');
+    },
+  );
   refreshCar();
 
   const nextRow = (): void => {
@@ -119,6 +130,7 @@ export function createPaddockScreen(app: AppApi): Screen {
   menu.select(1, false);
   menu.add({ el: wingSel.el, ...arrows(wingSel) });
   menu.add({ el: springSel.el, ...arrows(springSel) });
+  menu.add({ el: fuelSel.el, ...arrows(fuelSel) });
   const startBtn = h('button', { class: 'btn big primary', type: 'button' }, info.settings.qualifying === 'full' ? 'GO TO QUALIFYING' : 'START RACE');
   const backBtn = h('button', { class: 'btn', type: 'button' }, 'QUIT TO MENU');
   menu.add({
@@ -153,7 +165,7 @@ export function createPaddockScreen(app: AppApi): Screen {
           preview,
           car,
         ),
-        h('div', { class: 'rows' }, tyreSel.el, wingSel.el, springSel.el, h('div', { class: 'actions' }, startBtn, backBtn)),
+        h('div', { class: 'rows' }, tyreSel.el, wingSel.el, springSel.el, fuelSel.el, h('div', { class: 'actions' }, startBtn, backBtn)),
       ),
       h('p', { class: 'hint kbd' }, '↑ ↓ select   ·   ← → change   ·   ENTER confirm'),
     ),

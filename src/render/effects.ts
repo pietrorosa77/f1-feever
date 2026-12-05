@@ -136,6 +136,28 @@ export class Effects {
       case 'respawn':
         this.spawn('ring', e.x, e.y, 0, 0, 0.6, 14 * S, 120 * S, '#ffffff', 0.8);
         break;
+      case 'out': {
+        // A car that cannot go on: a burst of sparks, a cloud of dust and the pieces of the break; an empty tank is only a puff of steam.
+        if (e.reason === 'fuel') {
+          for (let i = 0; i < 5; i++) this.spawn('smoke', e.x + rnd(-20, 20), e.y + rnd(-20, 20), rnd(-20, 20), rnd(-20, 20), rnd(0.8, 1.4), 5 * S, 14 * S, '#e4e8ee', 0.45);
+          break;
+        }
+        for (let i = 0; i < 26; i++) {
+          const a = Math.random() * TAU;
+          const s = rnd(120, 420);
+          this.spawn('spark', e.x, e.y, Math.cos(a) * s, Math.sin(a) * s, rnd(0.2, 0.6), 2, 0, '#ffc857', 1, 2.2);
+        }
+        for (let i = 0; i < 6; i++) this.spawn('dust', e.x, e.y, rnd(-70, 70), rnd(-70, 70), rnd(0.6, 1.1), 7 * S, 26 * S, '#c8c0b0', 0.6);
+        for (let i = 0; i < 8; i++) {
+          const p = this.spawn('debris', e.x, e.y, rnd(-300, 300), rnd(-300, 300), rnd(0.8, 1.5), rnd(1.5, 3.5) * S, 0, '#1d1d22', 1, 1.5);
+          if (p) {
+            p.rot = rnd(0, TAU);
+            p.vr = rnd(-14, 14);
+          }
+        }
+        this.spawn('ring', e.x, e.y, 0, 0, 0.5, 12 * S, 150 * S, '#ffd9a0', 0.8);
+        break;
+      }
       case 'spin':
         // Oil flies up in dark drops, a piece of car in sparks, a slick that lost its rear on a wet road in a cloud of spray; either way the car throws up a cloud.
         if (e.cause === 'wet') {
@@ -170,7 +192,7 @@ export class Effects {
   update(dt: number, race: Race, views: readonly ViewRect[], dustColor: string): void {
     // The road is wet (spray, dull smoke, faint marks) a little after the rain has started; the drops fall as it rains.
     const rain = race.wetness > 0.25;
-    for (const car of race.cars) this.emitFromCar(car, dt, dustColor, rain, views);
+    for (const car of race.cars) if (!car.gone) this.emitFromCar(car, dt, dustColor, rain, views);
     if (race.rain > 0.02) for (const view of views) this.emitRain(dt * race.rain, view);
 
     for (let i = this.count - 1; i >= 0; i--) {
@@ -250,11 +272,24 @@ export class Effects {
 
     // A car that has been knocked about smokes.
     const health = car.health;
-    if (health < 0.5 && car.pitStage === 'none') {
+    if (health < 0.5 && car.pitStage === 'none' && car.out === null) {
       const rate = (0.5 - health) * 90;
       if (Math.random() < dt * rate) {
         const g = 30 + 10 * Math.floor(rnd(0, 5));
         this.spawn('smoke', car.x + c * half * 0.3, car.y + s * half * 0.3, rnd(-14, 14), rnd(-14, 14), rnd(0.6, 1.2), 5 * S, 14 * S, `rgb(${g},${g},${g})`, 0.65);
+      }
+    }
+    // A car that cannot go on smokes from the break (more at first, then a thin trail from the wreck), and a car with a wheel missing
+    // or the steering gone throws sparks while it scrapes to a stop.
+    if (car.out === 'wheel' || car.out === 'steering') {
+      if (Math.random() < dt * (car.speed > 40 * PACE ? 60 : 24)) {
+        const g = 24 + 8 * Math.floor(rnd(0, 4));
+        this.spawn('smoke', car.x + rnd(-1, 1) * half * 0.5, car.y + rnd(-1, 1) * half * 0.5, rnd(-18, 18), rnd(-18, 18), rnd(0.9, 1.6), 6 * S, 16 * S, `rgb(${g},${g},${g})`, 0.7);
+      }
+      if (car.out === 'wheel' && car.lostWheel >= 0 && car.speed > 30 * PACE && Math.random() < dt * 70) {
+        const axle = car.lostWheel < 2 ? 1 : -1;
+        const side = car.lostWheel % 2 === 1 ? 1 : -1;
+        this.spawn('spark', car.x + c * half * 0.6 * axle - s * lateral * side * 1.3, car.y + s * half * 0.6 * axle + c * lateral * side * 1.3, -c * rnd(60, 220) + rnd(-80, 80), -s * rnd(60, 220) + rnd(-80, 80), rnd(0.12, 0.3), 2, 0, '#ffc857', 1, 2.5);
       }
     }
     // The wheel guns at a stop.

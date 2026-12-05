@@ -1,7 +1,7 @@
 import { clamp } from '../core/math';
 import type { ControlLabels } from '../core/controls';
 import type { Car } from '../game/car';
-import { KMH, PACE, STOP_PENALTY, TYRES, TYRE_ORDER, TYRE_TEMP, tempGrip, type TyreId } from '../game/data';
+import { FUEL, KMH, PACE, STOP_PENALTY, TYRES, TYRE_ORDER, TYRE_TEMP, tempGrip, type TyreId } from '../game/data';
 import type { HazardKind } from '../game/hazards';
 import { PIT_LIMIT, type Race } from '../game/race';
 import type { TrackView } from './trackView';
@@ -171,10 +171,10 @@ export function drawHud(ctx: CanvasRenderingContext2D, W: number, H: number, s: 
 
   drawConditions(ctx, W, k, s);
   if (t) {
-    drawDash(ctx, H, k, focus, s.race.wetness, { x: t.speedoX, bottom: t.speedoBottom });
+    drawDash(ctx, H, k, focus, race, { x: t.speedoX, bottom: t.speedoBottom });
     drawBadges(ctx, H, k, s, { x: t.speedoX, bottom: t.speedoBottom });
   } else {
-    drawDash(ctx, H, k, focus, s.race.wetness);
+    drawDash(ctx, H, k, focus, race);
     drawBadges(ctx, H, k, s);
     if (race.track.pit) drawPitPanel(ctx, W, H, k, s);
   }
@@ -183,6 +183,8 @@ export function drawHud(ctx: CanvasRenderingContext2D, W: number, H: number, s: 
   if (s.showHints && !t && race.phase !== 'over') drawHints(ctx, W, H, k, s.keys, !!race.track.pit, session);
   if (s.skipHint) {
     if (!t) outlined(ctx, 'PRESS  ENTER  FOR  RESULTS', W / 2, H - 170 * k, 20 * k, '#ffe08a');
+  } else if (race.skipping && race.phase !== 'over') {
+    outlined(ctx, `RUNNING THE REST OF THE ${session ? 'SESSION' : 'RACE'}  ${Math.round(race.skipShare * 100)}%`, W / 2, H - 170 * k, 20 * k, '#ffe08a');
   } else if (!s.own && race.phase !== 'over') outlined(ctx, `WATCHING  ${focus.fullName.toUpperCase()}`, W / 2, H - 170 * k, 17 * k, '#ffe08a');
   if (s.banner) drawBanner(ctx, W, H, k, s.banner);
   if (s.wrongWay && race.phase === 'running' && s.own) {
@@ -214,7 +216,7 @@ function drawPosition(ctx: CanvasRenderingContext2D, k: number, s: HudState): vo
   const lap = clamp(focus.lap + 1, 1, race.laps);
   text(ctx, `LAP ${lap}/${race.laps}`, cx, y + 36 * k, 18 * k, '#ffffff', 'center');
   const lapNow = race.phase === 'countdown' ? 0 : race.time - focus.lapStart;
-  text(ctx, formatLap(focus.lap < 0 || focus.finished ? 0 : lapNow), cx, y + 62 * k, 16 * k, '#9fe3ff', 'center');
+  text(ctx, formatLap(focus.lap < 0 || focus.finished || focus.out !== null ? 0 : lapNow), cx, y + 62 * k, 16 * k, '#9fe3ff', 'center');
   text(ctx, `BEST ${formatLap(focus.bestLap)}`, cx, y + 86 * k, 11 * k, 'rgba(255,255,255,0.6)', 'center');
 }
 
@@ -355,8 +357,8 @@ function drawMinimap(ctx: CanvasRenderingContext2D, x: number, y: number, pw: nu
   }
 
   for (const car of race.cars) {
-    if (car === own) continue;
-    ctx.fillStyle = car.color;
+    if (car === own || car.gone) continue;
+    ctx.fillStyle = car.out !== null ? '#ff4d3d' : car.color;
     ctx.beginPath();
     ctx.arc(ox + car.x * sc, oy + car.y * sc, 3.1 * k, 0, Math.PI * 2);
     ctx.fill();
@@ -365,13 +367,15 @@ function drawMinimap(ctx: CanvasRenderingContext2D, x: number, y: number, pw: nu
     ctx.stroke();
   }
   // The car of the player last, so that it is never hidden behind the others.
-  ctx.fillStyle = own.color;
-  ctx.beginPath();
-  ctx.arc(ox + own.x * sc, oy + own.y * sc, 5 * k, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = '#ffffff';
-  ctx.lineWidth = 2 * k;
-  ctx.stroke();
+  if (!own.gone) {
+    ctx.fillStyle = own.color;
+    ctx.beginPath();
+    ctx.arc(ox + own.x * sc, oy + own.y * sc, 5 * k, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2 * k;
+    ctx.stroke();
+  }
 }
 
 /** The first `count` places, then the car being followed when it is further back. */
@@ -394,7 +398,9 @@ function drawLeaderboard(ctx: CanvasRenderingContext2D, x: number, y: number, w:
     ctx.fillStyle = car.entry.team.livery.secondary;
     ctx.fillRect(x + 40 * k, ry + 4 * k, 3 * k, 11 * k);
     text(ctx, car.entry.driver.code, x + 50 * k, ry + 14 * k, 12.5 * k, highlighted ? '#ffd23f' : 'rgba(255,255,255,0.88)', 'left', '700', false);
-    if (car.pitStage !== 'none') {
+    if (car.out !== null) {
+      text(ctx, 'OUT', x + w - 10 * k, ry + 14 * k, 11 * k, '#ff6b5a', 'right', '900', false);
+    } else if (car.pitStage !== 'none') {
       text(ctx, 'PIT', x + w - 10 * k, ry + 14 * k, 11 * k, PIT_COLOR, 'right', '900', false);
     } else if (car.finished) {
       text(ctx, 'FIN', x + w - 10 * k, ry + 14 * k, 11 * k, '#ffffff', 'right', '800', false);
@@ -456,9 +462,19 @@ function drawBadges(ctx: CanvasRenderingContext2D, H: number, k: number, s: HudS
   }
   // Late in a race, a stop that is still to be made: the time it costs not to.
   const late = car.progress / (race.laps * race.track.length) > 0.55;
-  if (race.kind === 'race' && race.mandatoryStop && car.pitStops === 0 && late && !car.finished && car.pitStage === 'none') {
+  if (race.kind === 'race' && race.mandatoryStop && car.pitStops === 0 && late && !car.finished && car.pitStage === 'none' && car.out === null) {
     pills.push({ label: `PIT STOP STILL NEEDED  +${STOP_PENALTY}s`, fill: 'rgba(255,90,90,0.92)', ink: '#2a0505', blink: true });
   }
+  // The fuel: a car that will not get to the flag on what it has is told to save it; in a session, to come in with a lap left.
+  if (car.pitStage === 'none' && !car.finished && car.out === null && race.phase === 'running') {
+    const fuel = fuelState(car, race);
+    if (race.kind === 'race' && fuel.short > 0.03) {
+      pills.push({ label: `SHORT OF FUEL ${fuel.label}  -  LIFT AND COAST`, fill: fuel.short > 0.25 ? 'rgba(255,90,90,0.92)' : 'rgba(255,170,40,0.92)', ink: fuel.short > 0.25 ? '#2a0505' : '#2a1700', blink: fuel.short > 0.25 });
+    } else if (race.kind === 'qualifying' && fuel.short > 0) {
+      pills.push({ label: 'LOW FUEL  -  ABOUT A LAP LEFT: COME IN', fill: 'rgba(255,90,90,0.92)', ink: '#2a0505', blink: true });
+    }
+  }
+  if (car.out !== null) pills.push({ label: `${car.out === 'fuel' ? 'OUT OF FUEL' : car.out === 'wheel' ? 'WHEEL TORN OFF' : 'STEERING BROKEN'}  -  OUT OF THE ${race.kind === 'qualifying' ? 'SESSION' : 'RACE'}`, fill: 'rgba(255,90,90,0.95)', ink: '#2a0505' });
   for (const p of pills) {
     if (p.blink && Math.floor(s.time * 4) % 2 === 0) {
       bottom -= 26 * k + 6 * k;
@@ -499,7 +515,8 @@ function gearOf(car: Car): string {
   return String(clamp(1 + Math.floor((car.speed / Math.max(1, car.spec.topSpeed)) * 7.4), 1, 8));
 }
 
-function drawDash(ctx: CanvasRenderingContext2D, H: number, k: number, car: Car, wet: number, at?: { x: number; bottom: number }): void {
+function drawDash(ctx: CanvasRenderingContext2D, H: number, k: number, car: Car, race: Race, at?: { x: number; bottom: number }): void {
+  const wet = race.wetness;
   const w = 252 * k;
   const h = DASH_HEIGHT * k;
   const x = at ? at.x : 16 * k;
@@ -526,10 +543,13 @@ function drawDash(ctx: CanvasRenderingContext2D, H: number, k: number, car: Car,
   text(ctx, tyre.label, bx + bw, y + 100 * k, 11.5 * k, tyre.color, 'right', '800', false);
   drawTempGauge(ctx, bx, y + 105 * k, bw, 8 * k, k, car.temp, wet);
 
+  // The armour of the car, and the fuel it has left: how much, against what the flag needs (the tick), and in laps of fuel.
   const ratio = car.health;
-  bar(ctx, x + 14 * k, y + 130 * k, w - 28 * k, 10 * k, ratio, `hsl(${120 * ratio}, 85%, ${ratio < 0.3 ? 52 : 46}%)`);
+  const half = (w - 28 * k - 10 * k) / 2;
+  bar(ctx, x + 14 * k, y + 130 * k, half, 10 * k, ratio, `hsl(${120 * ratio}, 85%, ${ratio < 0.3 ? 52 : 46}%)`);
   text(ctx, 'CHASSIS', x + 14 * k, y + 126 * k, 11 * k, 'rgba(255,255,255,0.6)');
-  text(ctx, `${Math.ceil(ratio * 100)}%`, x + w - 14 * k, y + 126 * k, 12 * k, 'rgba(255,255,255,0.85)', 'right', '700', false);
+  text(ctx, `${Math.ceil(ratio * 100)}%`, x + 14 * k + half, y + 126 * k, 12 * k, 'rgba(255,255,255,0.85)', 'right', '700', false);
+  drawFuelGauge(ctx, x + 24 * k + half, y + 126 * k, half, k, car, race);
 
   // The battery that the boost draws on, and the state of the wings: X (open, low drag, for the straights) or Z (shut, high downforce).
   const ers = clamp(car.ers, 0, 1);
@@ -546,6 +566,32 @@ function drawDash(ctx: CanvasRenderingContext2D, H: number, k: number, car: Car,
   ctx.roundRect(cx, y + 150 * k, chipW, 24 * k, 8 * k);
   ctx.fill();
   text(ctx, open ? 'X' : 'Z', cx + chipW / 2, y + 168 * k, 16 * k, open ? '#04202a' : 'rgba(255,255,255,0.8)', 'center', '900');
+}
+
+/** What the fuel gauge says of a car: the share of the gauge that is full, where the flag needs it to be (a tick), the colour, and the words. */
+export function fuelState(car: Car, race: Race): { fill: number; need: number; color: string; label: string; short: number } {
+  const session = race.kind === 'qualifying';
+  const scale = session ? FUEL.session.laps : race.fuelNeed * 1.2;
+  const need = race.fuelToFinish(car);
+  // In a race: the laps to spare (or to save) against what the rest of the race needs. In a session: the laps that are left.
+  const spare = car.fuel - need;
+  const short = session ? Math.max(0, 1 - car.fuel) : Math.max(0, -spare);
+  const shown = Math.round((session ? car.fuel : spare) * 10) / 10;
+  const label = session ? `${shown.toFixed(1)} LAPS` : `${shown >= 0 ? '+' : '-'}${Math.abs(shown).toFixed(1)}`;
+  const color = car.out === 'fuel' || short > 0.25 ? '#ff5a4a' : short > 0.03 ? '#ffb21a' : '#7dff9a';
+  return { fill: clamp(car.fuel / scale, 0, 1), need: clamp(need / scale, 0, 1), color, label, short };
+}
+
+/** The fuel of a car: a bar with a tick where the flag needs it to be, and the laps to spare or to save beside it. */
+function drawFuelGauge(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, k: number, car: Car, race: Race): void {
+  const f = fuelState(car, race);
+  text(ctx, 'FUEL', x, y, 11 * k, 'rgba(255,255,255,0.6)');
+  text(ctx, f.label, x + w, y, 12 * k, f.color, 'right', '700', false);
+  bar(ctx, x, y + 4 * k, w, 10 * k, f.fill, f.color);
+  if (race.kind === 'race' && f.need > 0 && !car.finished) {
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(x + w * f.need - 1.2 * k, y + 1 * k, 2.4 * k, 16 * k);
+  }
 }
 
 /** What the tyres' temperature is doing to the grip of a car: `cold`, `hot` or `ready`, the share of grip that is lost, and the words and colour for the dash. */

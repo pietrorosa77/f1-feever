@@ -1,7 +1,7 @@
 import { TAU, clamp, wrapAngle } from '../core/math';
 import { Rng, hashInts } from '../core/rng';
 import { maxTurnRate, type Car } from './car';
-import { AERO, DRAFT, ERS, LOOSE, PACE } from './data';
+import { AERO, DRAFT, ERS, GRID_LAYOUT, LOOSE, PACE } from './data';
 import { cornerSpeedLimit } from './planning';
 import { FLYING_LAP_PACE, SLOW_LAP_PACE } from './qualifying';
 import type { Race } from './race';
@@ -13,6 +13,8 @@ const WEAVE_AMOUNT = 0.75;
 const WEAVE_UNTIL = 0.97;
 /** The half width of the road that the line through a bend is made for: the road is wider than that now, and a driver does not cut a tighter inside line for it. */
 const APEX_ROAD = 150;
+/** How much slower than it could go a car is that is saving fuel: it lifts early and coasts into the corners. */
+const SAVE_FUEL = 0.95;
 
 /** Something on the road ahead that a car would rather not drive into: how far from its middle the car's middle has to stay, where across the road it is, and how far ahead. */
 interface Obstacle {
@@ -48,7 +50,7 @@ export class AIDriver {
   ) {
     this.rng = new Rng(hashInts(car.index, 0xa1d, car.number));
     // The cars at the back of the grid pull away a moment after the ones in front of them, as a field does.
-    this.startDelay = this.rng.range(0.05, 0.4) + car.gridPos * 0.012;
+    this.startDelay = this.rng.range(0.05, 0.4) + car.gridPos * GRID_LAYOUT.delay;
   }
 
   /** Whether the car is on an out lap or on its way in (a qualifying session): nothing is being timed, so it keeps out of the way. */
@@ -162,6 +164,8 @@ export class AIDriver {
     const { car, race } = this;
     if (car.ers < 0.08 || brake > 0 || throttle < 0.85 || Math.abs(err) > 0.12 || car.spin > 0) return false;
     if (race.kind === 'qualifying') return !this.slow;
+    // A car that is short of fuel does not burn more on the battery.
+    if (race.fuelShort(car)) return false;
     // Not on the first lap, when the field is packed together and a push from the battery would only put cars into each other.
     if (car.lap < 1) return false;
     if (car.overtake) return true;
@@ -183,7 +187,7 @@ export class AIDriver {
     let blocker: Car | null = null;
     let blockDs = Infinity;
     for (const o of race.cars) {
-      if (o === car || o.pitStage !== 'none') continue;
+      if (o === car || o.pitStage !== 'none' || o.gone) continue;
       const ds = (((o.loc.s - loc.s) % L) + L) % L;
       if (ds <= 0 || ds > reach || ds >= blockDs) continue;
       if (Math.abs(o.loc.lateral - loc.lateral) > car.spec.radius + o.spec.radius + 4) continue;
@@ -218,7 +222,7 @@ export class AIDriver {
     // The cars alongside are kept clear of: a car that has crept over to its neighbour's side is moved back. The cars ahead are steered
     // round only if the car is closing on them: it follows the others (see the speed cap), and the cars behind are not in the way.
     for (const o of race.cars) {
-      if (o === car || o.pitStage !== 'none') continue;
+      if (o === car || o.pitStage !== 'none' || o.gone) continue;
       const ds = ahead(o.loc.s);
       const alongside = ds > -car.spec.length * 0.8 && ds < car.spec.length * 0.3;
       if (!alongside && (ds < car.spec.length * 0.3 || ds > reach || car.speed - o.speed < 60 * PACE)) continue;
@@ -288,6 +292,8 @@ export class AIDriver {
     let target = cornerSpeedLimit(race.track, car.loc.seg, car.loc.s, gripEff, decel, top, 48, yawLimit);
     // A session: an out lap and the way back in are driven well within the car, a timed lap a little beyond what a race asks.
     if (race.kind === 'qualifying' && car.quali) target *= car.quali.lapStart < 0 ? SLOW_LAP_PACE : FLYING_LAP_PACE;
+    // A car that will not get to the flag on the fuel it has lifts, and coasts a little into the corners: it saves fuel.
+    if (race.fuelShort(car)) target *= SAVE_FUEL;
 
     // The field stays together: a computer car far behind the person gets a little quicker, one far ahead a little slower.
     const human = race.nearestHuman(car.progress);

@@ -49,7 +49,7 @@ export function cleanRace(value: unknown, codes?: ReadonlySet<string>): RaceSett
   const usual = codes ? ([...codes][0] ?? DEFAULT_RACE.driver) : GRID.some((e) => e.driver.code === DEFAULT_RACE.driver) ? DEFAULT_RACE.driver : GRID[0]!.driver.code;
   return {
     driver: known(v.driver) ? v.driver : usual,
-    setup: { tyre: tyre === 'soft' || tyre === 'medium' || tyre === 'hard' || tyre === 'wet' ? tyre : 'medium', wing: level(setup?.wing), spring: level(setup?.spring) },
+    setup: { tyre: tyre === 'soft' || tyre === 'medium' || tyre === 'hard' || tyre === 'wet' ? tyre : 'medium', wing: level(setup?.wing), spring: level(setup?.spring), fuel: level(setup?.fuel) },
     laps: typeof v.laps === 'number' && (LAP_CHOICES as readonly number[]).includes(v.laps) ? v.laps : DEFAULT_RACE.laps,
     difficulty: v.difficulty !== undefined && DIFFICULTY_ORDER.includes(v.difficulty) ? v.difficulty : DEFAULT_RACE.difficulty,
     time: v.time === 'day' || v.time === 'night' || v.time === 'auto' ? v.time : 'auto',
@@ -114,7 +114,7 @@ export interface RaceOptions {
   spills?: boolean;
 }
 
-const rivalSetup = (index: number, tyre: TyreId): Setup => ({ tyre, wing: index % 3, spring: (index * 5) % 3 });
+const rivalSetup = (index: number, tyre: TyreId): Setup => ({ tyre, wing: index % 3, spring: (index * 5) % 3, fuel: 1 });
 
 /** The cars of a race or a session: the person's, and a computer driver for every other seat. */
 function carSetups(settings: RaceSettings, conditions: Conditions, seed: number, attract: boolean): CarSetup[] {

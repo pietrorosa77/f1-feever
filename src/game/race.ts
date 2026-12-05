@@ -1,13 +1,15 @@
 import { clamp, lerp, moveToward, wrapAngle } from '../core/math';
 import { Rng, hashInts } from '../core/rng';
 import { AIDriver } from './ai';
-import { Car, maxTurnRate, type CarSetup, type Surface } from './car';
+import { Car, maxTurnRate, type CarSetup, type OutReason, type Surface } from './car';
 import {
   AERO,
+  BREAK,
   CAR_MODEL,
   DIFFICULTIES,
   DRAFT,
   ERS,
+  FUEL,
   PACE,
   SHOWER,
   SIM_DT,
@@ -50,6 +52,8 @@ export type RaceEvent =
   | { type: 'penalty'; car: number; seconds: number }
   /** The chequered flag falls on a qualifying session: whoever has started a timed lap may finish it. */
   | { type: 'flag' }
+  /** A car cannot go on: a wheel was torn off it, its steering broke, or it ran out of fuel. (It is out of the race, or of the session.) */
+  | { type: 'out'; car: number; reason: OutReason; x: number; y: number }
   /** The sky is darkening over a dry race (`warning`), and then the rain starts (`rain`). */
   | { type: 'weather'; stage: 'warning' | 'rain' };
 
@@ -109,6 +113,8 @@ export interface RaceResultEntry {
   position: number;
   grid: number;
   finished: boolean;
+  /** Why the car did not finish, if it could not go on (a wheel torn off, the steering broken, no fuel). */
+  out: OutReason | null;
   /** The time of the race, with any penalty added. */
   time: number;
   /** Seconds that were added to the time for a rule broken (the stop that was not made). */
@@ -132,6 +138,8 @@ export interface QualiResultEntry {
   /** The best lap, or Infinity for a driver who made none. */
   best: number;
   laps: number;
+  /** Why the car could not go on in the session (no fuel left, or a crash), or null. */
+  out: OutReason | null;
 }
 
 /** The five lights of a start, the seconds they come on at, and how long they stay on before they go out. */
@@ -215,12 +223,17 @@ export class Race {
   readonly distance: number;
   /** Whether a car has to stop for tyres at least once, on pain of a penalty. */
   readonly mandatoryStop: boolean;
+  /** The laps of fuel (see `FUEL`) that the race needs at an ordinary pace, or that a car carries in a session. */
+  readonly fuelNeed: number;
   /** The chequered flag has fallen on a qualifying session. */
   chequered = false;
 
   private readonly humanAt: (HumanDriver | undefined)[] = [];
   private readonly drivers: AIDriver[] = [];
   private finishGrace = 0;
+  /** The player skipped to the results: the rest of the race is run on by `advance`, until this time of the race at the most. */
+  skipping = false;
+  private skipUntil = 0;
   private readonly contact = makeContact();
   private readonly tmpLoc = new TrackLocation();
   private readonly tmpPt = new TrackPoint();
@@ -238,6 +251,7 @@ export class Race {
     this.laps = this.kind === 'qualifying' ? 99 : cfg.laps;
     this.distance = (this.kind === 'qualifying' ? QUALI_WEAR_LAPS : this.laps) * cfg.track.length;
     this.mandatoryStop = this.kind === 'race' && this.laps >= MANDATORY_STOP_FROM && !!cfg.track.pit;
+    this.fuelNeed = this.kind === 'qualifying' ? FUEL.session.laps : (this.laps + FUEL.start) * FUEL.perLap;
     this.difficulty = cfg.difficulty;
     this.weather = cfg.weather;
     const diff = DIFFICULTIES[cfg.difficulty];
@@ -280,8 +294,28 @@ export class Race {
       car.refreshSpec(this.wetness);
     });
     for (const car of this.cars) this.drivers[car.index] = new AIDriver(car, this);
+    this.loadFuel(cfg.seed);
     if (this.kind === 'qualifying') this.openSession();
     this.sortOrder();
+  }
+
+  /**
+   * The tank of every car: a person's is what the setup picked, a share of what the race needs; a computer driver takes a little more
+   * than it needs, the less the better the driver. In a session every car goes out with the same light load (a session is run light).
+   */
+  private loadFuel(seed: number): void {
+    const rng = new Rng(hashInts(seed, 0xf0e1));
+    for (const car of this.cars) {
+      if (this.kind === 'qualifying') {
+        car.fuelRef = FUEL.session.ref;
+        car.fuel = FUEL.session.laps;
+        continue;
+      }
+      car.fuelRef = this.fuelNeed;
+      const margin = lerp(FUEL.margin.most, FUEL.margin.least, car.ai.skill) + rng.range(-0.015, 0.015);
+      car.fuel = car.human ? this.fuelNeed * (FUEL.levels[car.setup.fuel] ?? 1) : (this.laps + FUEL.start) * FUEL.aiLap * (1 + margin);
+      car.refreshSpec(this.wetness);
+    }
   }
 
   /** What the road gives a car now: the grip of the theme, and less of it the wetter the road is. */
@@ -343,14 +377,62 @@ export class Race {
     return best;
   }
 
-  /** Jump to the results once every human has finished (or, in a session, whenever the player says so: the rest is run at once). */
+  /** Skips to the results at once: the rest of the race (or of the session) is run on in one go (see `skipAhead` for the game's way). */
   skip(): void {
     this.finishQuickly();
   }
 
-  /** Whether every human has finished: there is nothing left for them to do in the race. */
+  /**
+   * Skips to the results without a stop in the picture: the rest of the race (or of the session) is run on a little each frame, by
+   * `advance`, and a player still at the wheel is handed to the computer.
+   */
+  skipAhead(): void {
+    if (this.phase === 'over' || this.skipping) return;
+    if (this.phase === 'countdown') {
+      this.phase = 'running';
+      this.lights = 0;
+    }
+    for (const h of this.humans) h.car.autopilot = true;
+    this.skipping = true;
+    this.skipUntil = this.time + this.skipLength();
+  }
+
+  /** How far a skipped race has got, from 0 to 1: the car that has the farthest to go to the flag (a session: the share of its time). */
+  get skipShare(): number {
+    if (this.kind === 'qualifying') return clamp(this.time / (this.sessionLength + QUALI_GRACE), 0, 1);
+    const distance = this.laps * this.track.length;
+    let least = 1;
+    for (const car of this.cars) if (!car.finished && car.out === null) least = Math.min(least, car.progress / distance);
+    return clamp(least, 0, 1);
+  }
+
+  /** How long the rest of the race can take at the most. */
+  private skipLength(): number {
+    return this.kind === 'qualifying' ? this.sessionLength + QUALI_GRACE + 30 : MAX_RACE_TIME;
+  }
+
+  /**
+   * Runs a race that was skipped on (see `skipAhead`) for up to `ms` milliseconds of the computer's time. Returns true once it is over:
+   * every car has got to the line (or is out), so that the result is the real one.
+   */
+  advance(ms: number): boolean {
+    if (this.isOver()) return true;
+    if (!this.skipping) return false;
+    const start = performance.now();
+    while (!this.isOver() && performance.now() - start < ms) {
+      if ((this.kind === 'race' && this.cars.every((c) => c.finished || c.out !== null)) || this.time >= this.skipUntil) {
+        this.phase = 'over';
+        break;
+      }
+      this.step(SIM_DT);
+    }
+    if (this.isOver()) this.sortOrder();
+    return this.isOver();
+  }
+
+  /** Whether every human is done with the race: finished it, or out of it (a wheel torn off, the steering broken, no fuel). */
   get humansDone(): boolean {
-    return this.humans.length > 0 && this.humans.every((h) => h.car.finished);
+    return this.humans.length > 0 && this.humans.every((h) => h.car.finished || h.car.out !== null);
   }
 
   step(dt: number = SIM_DT): void {
@@ -364,7 +446,9 @@ export class Race {
     this.updateWeather();
     this.readInputs(dt);
     for (const car of this.cars) {
+      if (car.gone) continue;
       this.updateSystems(car, dt);
+      this.updateFuel(car, dt);
       car.refreshSpec(this.wetness);
       if (car.pitStage === 'garage') this.stepGarage(car);
       else if (car.pitStage !== 'none') this.stepPit(car, dt);
@@ -382,6 +466,7 @@ export class Race {
     this.updateDraft(dt);
     this.updateOvertake();
     this.updateTyres(dt);
+    this.updateWrecks(dt);
     this.hazards.update(this, dt);
     if (this.kind === 'qualifying') this.updateSession();
     else this.updatePits(dt);
@@ -390,10 +475,11 @@ export class Race {
   }
 
   /**
-   * Runs what is left of the race (or the session) at once, without anybody watching: what skipping to the results does. Every car
-   * gets to the line, so that the result is the real one, and a player still at the wheel is handed to the computer.
+   * Runs what is left of the race (or the session) at once, without anybody watching (the game does it a little at a time: see
+   * `skipAhead` and `advance`). Every car gets to the line, so that the result is the real one, and a player still at the wheel is
+   * handed to the computer.
    */
-  finishQuickly(maxSeconds = this.kind === 'qualifying' ? this.sessionLength + QUALI_GRACE + 30 : 400): void {
+  finishQuickly(maxSeconds = this.skipLength()): void {
     if (this.isOver()) return;
     if (this.phase === 'countdown') {
       this.phase = 'running';
@@ -402,7 +488,7 @@ export class Race {
     for (const h of this.humans) h.car.autopilot = true;
     const steps = Math.round(maxSeconds / SIM_DT);
     for (let i = 0; i < steps && !this.isOver(); i++) {
-      if (this.kind === 'race' && this.cars.every((c) => c.finished)) break;
+      if (this.kind === 'race' && this.cars.every((c) => c.finished || c.out !== null)) break;
       this.step(SIM_DT);
     }
     this.phase = 'over';
@@ -438,7 +524,7 @@ export class Race {
 
   private readInputs(dt: number): void {
     for (const car of this.cars) {
-      if (car.pitStage !== 'none') {
+      if (car.pitStage !== 'none' || car.out !== null) {
         car.input.throttle = 0;
         car.input.brake = 0;
         car.input.steer = 0;
@@ -497,8 +583,8 @@ export class Race {
       for (let j = i + 1; j < cars.length; j++) {
         const a = cars[i]!;
         const b = cars[j]!;
-        // A freshly respawned (flashing) car phases through traffic instead of ramming it, and the cars in the pit lane keep to themselves.
-        if (a.invuln > 0 || b.invuln > 0 || a.pitStage !== 'none' || b.pitStage !== 'none') continue;
+        // A freshly respawned (flashing) car phases through traffic instead of ramming it, the cars in the pit lane keep to themselves, and a wreck that the marshals have taken away is not there.
+        if (a.invuln > 0 || b.invuln > 0 || a.pitStage !== 'none' || b.pitStage !== 'none' || a.gone || b.gone) continue;
         // In a session the computer drivers leave each other alone: each is on a lap of its own, and only a person can be in their way.
         if (session && !a.human && !b.human) continue;
         const speed = collideCars(a, b, this.contact);
@@ -515,12 +601,14 @@ export class Race {
           a.lastHitBy = b.index;
           b.lastHitBy = a.index;
         }
+        this.knock(a, speed, BREAK.car, this.contact.x, this.contact.y);
+        this.knock(b, speed, BREAK.car, this.contact.x, this.contact.y);
       }
     }
 
     const scrape = Math.exp(-TUNING.wallScrape * dt);
     for (const car of cars) {
-      if (car.pitStage !== 'none') continue;
+      if (car.pitStage !== 'none' || car.gone) continue;
       const speed = collideWalls(car, this.track, this.tmpLoc, this.contact);
       if (this.contact.touched) {
         car.vx *= scrape;
@@ -530,6 +618,56 @@ export class Race {
       if (speed > DEBRIS_WALL_HIT) this.hazards.fromImpact(this, car, this.contact.x, this.contact.y, speed);
       const dmg = Math.max(0, speed - TUNING.wallDamageSpeed) * TUNING.wallDamageRate;
       if (dmg > 0) car.hurt(dmg);
+      this.knock(car, speed, BREAK.wall, this.contact.x, this.contact.y);
+    }
+  }
+
+  /**
+   * A knock hard enough tears a wheel off a car or breaks its steering, and the car cannot go on (see `BREAK`): the harder the knock,
+   * and the more hurt the car, the likelier. Where on the car it fell says which: the nose breaks the steering, the sides and the tail
+   * a wheel (the one nearest the knock).
+   */
+  private knock(car: Car, speed: number, rule: { from: number; to: number }, x: number, y: number): void {
+    if (car.out !== null || car.finished || car.invuln > 0 || car.gone) return;
+    const hit = (speed - rule.from) / (rule.to - rule.from);
+    if (hit <= 0) return;
+    const fragile = 1 + BREAK.hurt * (1 - car.health);
+    if (this.rng.next() >= Math.pow(Math.min(1, hit), 1.5) * fragile) return;
+    const c = Math.cos(car.angle);
+    const s = Math.sin(car.angle);
+    const along = (x - car.x) * c + (y - car.y) * s;
+    const across = -(x - car.x) * s + (y - car.y) * c;
+    if (Math.atan2(Math.abs(across), along) < 0.5) this.breakDown(car, 'steering');
+    else this.breakDown(car, 'wheel', across >= 0 ? 1 : -1, (along >= 0 ? 0 : 2) + (across >= 0 ? 1 : 0));
+  }
+
+  /** A car that cannot go on: it is told so, the people watching are, and a wheel that was torn off lies on the road. */
+  private breakDown(car: Car, reason: OutReason, dir: 1 | -1 = 1, wheel = -1): void {
+    if (car.out !== null || car.finished) return;
+    car.breakDown(reason, dir, wheel);
+    // A lap that was being timed is not now, and the car is not on its way to the pits.
+    if (car.quali) car.quali.lapStart = -1;
+    if (reason === 'wheel') this.hazards.dropWheel(car);
+    this.emit({ type: 'out', car: car.index, reason, x: car.x, y: car.y });
+  }
+
+  /** The fuel a car burns this step: by the distance it covers, less with the foot off the throttle and more with the battery deployed. A car with none left is out. */
+  private updateFuel(car: Car, dt: number): void {
+    if (car.out !== null || car.finished || car.pitStage !== 'none' || car.speed < 1) return;
+    const load = FUEL.idle + (1 - FUEL.idle) * clamp(car.input.throttle, 0, 1) + FUEL.boost * car.boost;
+    car.fuel -= ((car.speed * dt) / this.track.length) * load;
+    if (car.fuel <= 0) {
+      car.fuel = 0;
+      this.breakDown(car, 'fuel');
+    }
+  }
+
+  /** A car that cannot go on rolls to a stop, and the marshals take it off the road a few seconds after. */
+  private updateWrecks(dt: number): void {
+    for (const car of this.cars) {
+      if (car.out === null || car.gone) continue;
+      car.outTime += dt;
+      if (car.outTime > BREAK.clear && car.speed < 40 * PACE) car.gone = true;
     }
   }
 
@@ -555,6 +693,8 @@ export class Race {
   private onLineCrossed(car: Car): void {
     if (car.lap <= car.maxLap) return;
     car.maxLap = car.lap;
+    // A car that cannot go on may roll over the line, and it does not count for anything.
+    if (car.out !== null) return;
     if (this.kind === 'qualifying') {
       this.onSessionLine(car);
       return;
@@ -657,6 +797,8 @@ export class Race {
         car.lap >= 1 &&
         !car.finished &&
         !ahead.finished &&
+        car.out === null &&
+        ahead.out === null &&
         car.pitStage === 'none' &&
         ahead.pitStage === 'none' &&
         car.speed > 120 * PACE &&
@@ -672,7 +814,7 @@ export class Race {
   private updateTyres(dt: number): void {
     const dry = 1 - this.wetness;
     for (const car of this.cars) {
-      if (car.pitStage !== 'none' || car.finished) continue;
+      if (car.pitStage !== 'none' || car.finished || car.out !== null) continue;
       const t = TYRES[car.tyre];
       // A wet tyre melts on a dry road: the drier it is, the faster.
       const meltdown = t.id === 'wet' ? 1 + (WET_MELTDOWN - 1) * dry : 1;
@@ -697,6 +839,17 @@ export class Race {
     return clamp(car.progress / (this.laps * this.track.length), 0, 1);
   }
 
+  /** The laps of fuel (see `FUEL`) a car needs to get from where it is to the flag at an ordinary pace; none in a session, which has no flag to get to. */
+  fuelToFinish(car: Car): number {
+    if (this.kind === 'qualifying') return 0;
+    return Math.max(0, (this.laps * this.track.length - car.progress) / this.track.length) * (car.human ? FUEL.perLap : FUEL.aiLap);
+  }
+
+  /** Whether a car will not get to the flag on the fuel it has at an ordinary pace: a computer driver lifts and coasts to save it. */
+  fuelShort(car: Car): boolean {
+    return this.kind === 'race' && car.out === null && !car.finished && car.fuel < this.fuelToFinish(car) * 1.01;
+  }
+
   /** The dry tyres (or the wet ones, once the road is wet) that get a car from here to the flag with some of their life to spare. */
   recommendedTyre(car: Car): TyreId {
     if (this.isWet) return 'wet';
@@ -716,7 +869,7 @@ export class Race {
     const decide = this.pitCheck <= 0;
     if (decide) this.pitCheck = 0.5;
     for (const car of this.cars) {
-      if (car.pitStage !== 'none' || car.finished) continue;
+      if (car.pitStage !== 'none' || car.finished || car.out !== null) continue;
       if (decide && (!car.human || car.autopilot) && !car.pitWant) {
         const done = this.done(car);
         const left = 1 - done;
@@ -980,7 +1133,7 @@ export class Race {
    * a car waiting in its box is sent out instead: see `goOut`.)
    */
   togglePit(car: Car): boolean {
-    if (!this.track.pit || car.finished || car.pitStage !== 'none') return car.pitWant;
+    if (!this.track.pit || car.finished || car.out !== null || car.pitStage !== 'none') return car.pitWant;
     car.pitWant = !car.pitWant;
     // Unless the player has picked tyres, the ones that suit what is left of the race are fitted.
     if (car.pitWant && !car.pitTyreChosen && this.kind === 'race') car.pitTyre = this.recommendedTyre(car);
@@ -997,7 +1150,7 @@ export class Race {
 
   /** Put a car back on the road slightly behind where it was (the reset key, and a computer car that is stuck). */
   respawn(car: Car): void {
-    if (car.pitStage !== 'none') return;
+    if (car.pitStage !== 'none' || car.out !== null) return;
     const track = this.track;
     const sNew = car.loc.s - 70;
     if (sNew < 0) car.lap--;
@@ -1017,7 +1170,7 @@ export class Race {
 
   /**
    * The race in order: finished cars first, by their time with any penalty (for an equal time, the one that crossed the line first),
-   * then the cars still racing, by how far they have got. In a session, by the best lap.
+   * then the cars still racing, by how far they have got, then the cars that are out, by how far they got. In a session, by the best lap.
    */
   private sortOrder(): void {
     const order = this.order.length ? this.order : (this.order = [...this.cars]);
@@ -1033,25 +1186,31 @@ export class Race {
         if (a.finished && b.finished) return a.finishTime + a.penalty - (b.finishTime + b.penalty) || a.finishPos - b.finishPos;
         if (a.finished) return -1;
         if (b.finished) return 1;
+        if ((a.out !== null) !== (b.out !== null)) return a.out !== null ? 1 : -1;
         return b.progress - a.progress;
       });
     }
     for (let i = 0; i < order.length; i++) order[i]!.position = i + 1;
   }
 
-  /** Ends once every human has finished and the rest of the field has had a moment to follow (or the players skip). */
+  /**
+   * Ends once every human has finished and the rest of the field has had a moment to follow (or the players skip). A race the
+   * person is out of goes on until the others are done (or the player skips to the results).
+   */
   private checkEnd(dt: number): void {
     if (this.kind === 'qualifying') {
       this.checkSessionEnd(dt);
       return;
     }
-    const allDone = this.cars.every((c) => c.finished);
+    const allDone = this.cars.every((c) => c.finished || c.out !== null);
     if (this.humans.length) {
-      if (this.humansDone) {
+      if (this.humansDone && this.humans.some((h) => h.car.finished)) {
         // A player who was given a penalty is classified behind the cars that finish within it: they are given the time to.
         const owed = Math.max(0, ...this.humans.map((h) => h.car.penalty));
         this.finishGrace += dt;
         if (allDone || this.finishGrace > FINISH_GRACE + owed) this.phase = 'over';
+      } else if (allDone) {
+        this.phase = 'over';
       }
     } else if (allDone) {
       this.phase = 'over';
@@ -1078,6 +1237,7 @@ export class Race {
       position: i + 1,
       grid: c.gridPos,
       finished: c.finished,
+      out: c.out,
       time: c.finished ? c.finishTime + c.penalty : 0,
       penalty: c.penalty,
       bestLap: c.bestLap,
@@ -1095,11 +1255,15 @@ export class Race {
     return Math.max(0, this.sessionLength - this.time);
   }
 
-  /** The cars out on the track, and the ones in the pits: what the pit wall's traffic monitor counts. */
+  /** The cars out on the track, and the ones in the pits: what the pit wall's traffic monitor counts (a wreck the marshals have taken away is neither). */
   traffic(): { onTrack: number; inPits: number } {
     let onTrack = 0;
-    for (const c of this.cars) if (c.pitStage === 'none') onTrack++;
-    return { onTrack, inPits: this.cars.length - onTrack };
+    let gone = 0;
+    for (const c of this.cars) {
+      if (c.gone) gone++;
+      else if (c.pitStage === 'none') onTrack++;
+    }
+    return { onTrack, inPits: this.cars.length - onTrack - gone };
   }
 
   /**
@@ -1112,7 +1276,7 @@ export class Race {
     const L = this.track.length;
     const out: { car: Car; seconds: number; flying: boolean }[] = [];
     for (const c of this.cars) {
-      if (c.pitStage !== 'none') continue;
+      if (c.pitStage !== 'none' || c.gone) continue;
       const gap = (((pit.exit - c.loc.s) % L) + L) % L;
       out.push({ car: c, seconds: gap / Math.max(180 * PACE, c.speed), flying: !!c.quali && c.quali.lapStart >= 0 });
     }
@@ -1218,6 +1382,7 @@ export class Race {
       this.emit({ type: 'flag' });
     }
     for (const car of this.cars) {
+      if (car.out !== null) continue;
       const q = car.quali!;
       const driven = car.human && !car.autopilot;
       if (!driven) {
@@ -1283,6 +1448,7 @@ export class Race {
         position: i + 1,
         best: c.quali?.best ?? Infinity,
         laps: c.quali?.laps ?? 0,
+        out: c.out,
       };
     });
   }

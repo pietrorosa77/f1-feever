@@ -187,13 +187,14 @@ function underSprite(key: string, scale: number, paint: (ctx: CanvasRenderingCon
   return cv;
 }
 
-/** The four wheels as one picture, the front pair turned by `level` steps (-STEER_LEVELS to STEER_LEVELS). */
-export function getWheelSprite(level: number, tyre: string, scale: number = SPRITE_SCALE): HTMLCanvasElement {
-  return underSprite(`wheels|${level}|${tyre}|${scale}`, scale, (ctx) => {
+/** The four wheels as one picture, the front pair turned by `level` steps (-STEER_LEVELS to STEER_LEVELS); a wheel torn off (0 to 3, front pair first) is not there. */
+export function getWheelSprite(level: number, tyre: string, scale: number = SPRITE_SCALE, lost = -1): HTMLCanvasElement {
+  return underSprite(`wheels|${level}|${tyre}|${scale}|${lost}`, scale, (ctx) => {
     const wl = WHEEL.len * L;
     const ww = WHEEL.wid * W;
     for (const axle of [1, -1]) {
       for (const side of [1, -1]) {
+        if (lost === (axle === 1 ? 0 : 2) + (side === 1 ? 1 : 0)) continue;
         ctx.save();
         ctx.translate(axle * WHEEL.axle * L, side * WHEEL.track * W);
         if (axle === 1) ctx.rotate((level / STEER_LEVELS) * WHEEL_LOCK);
@@ -234,11 +235,11 @@ export function prepareCarSprites(looks: readonly CarLook[], tyres: readonly str
   for (let level = -STEER_LEVELS; level <= STEER_LEVELS; level++) for (const t of tyres) getWheelSprite(level, t);
 }
 
-/** Draws wheels and body at the origin, nose pointing +x, in world units. Rotate/translate the context first. */
-export function drawCarSprite(ctx: CanvasRenderingContext2D, look: CarLook, steer: number, tyre: string, spriteScale: number = SPRITE_SCALE): void {
+/** Draws wheels and body at the origin, nose pointing +x, in world units. Rotate/translate the context first. A wheel torn off (see `getWheelSprite`) is left out. */
+export function drawCarSprite(ctx: CanvasRenderingContext2D, look: CarLook, steer: number, tyre: string, spriteScale: number = SPRITE_SCALE, lost = -1): void {
   const level = Math.round(clamp(steer, -1, 1) * STEER_LEVELS);
   const under = carUnderSize();
-  ctx.drawImage(getWheelSprite(level, tyre, spriteScale), -under.w / 2, -under.h / 2, under.w, under.h);
+  ctx.drawImage(getWheelSprite(level, tyre, spriteScale, lost), -under.w / 2, -under.h / 2, under.w, under.h);
   const size = carSpriteSize();
   ctx.drawImage(getCarSprite(look, spriteScale), -size.w / 2, -size.h / 2, size.w, size.h);
 }

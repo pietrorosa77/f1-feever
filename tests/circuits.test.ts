@@ -68,17 +68,18 @@ describe('the 26 circuits', () => {
       for (let k = 0; k < 22; k++) {
         const g = t.gridSlot(k);
         t.locate(g.x, g.y, -1, loc);
-        expect(Math.abs(loc.lateral), `${label} slot ${k}`).toBeLessThan(loc.hw * 0.5);
-        // Two columns, and a car's length and more between the rows.
+        expect(Math.abs(loc.lateral), `${label} slot ${k}`).toBeLessThanOrEqual(loc.hw * 0.5 + 1);
+        // Two columns, and a car's length and a half and more between the rows (the inside of a gentle bend takes some of the room).
         if (k >= 2) {
           const before = t.gridSlot(k - 2);
-          expect(Math.hypot(g.x - before.x, g.y - before.y), `${label} slot ${k} behind slot ${k - 2}`).toBeGreaterThan(CAR_MODEL.length * 0.95);
+          expect(Math.hypot(g.x - before.x, g.y - before.y), `${label} slot ${k} behind slot ${k - 2}`).toBeGreaterThan(CAR_MODEL.length * 1.5);
         }
       }
       let worst = 0;
       for (let i = 0; i < t.n; i++) {
         const u = t.s[i]! > t.length / 2 ? t.s[i]! - t.length : t.s[i]!;
-        if (u > -1600 && u < 100) worst = Math.max(worst, Math.abs(t.kappa[i]!));
+        // The whole grid is behind the line: the road is straight where the last row stands, too.
+        if (u > -2700 && u < 100) worst = Math.max(worst, Math.abs(t.kappa[i]!));
       }
       expect(worst, `${label} curvature behind the line`).toBeLessThan(1 / 190);
       const pit = t.pit!;

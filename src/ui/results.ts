@@ -1,4 +1,5 @@
 import type { Action } from '../core/input';
+import type { OutReason } from '../game/car';
 import { ROUNDS, driverStandings, nextRound, seasonOver, teamStandings, type Season } from '../game/championship';
 import { pointsFor } from '../game/data';
 import { FIRST_YEAR, GRID, RETIRE_AGE, entryFor, teamOf } from '../game/roster';
@@ -41,6 +42,13 @@ function standingsBlock(season: Season, mine: string, showGain: boolean, onMove:
   return { el: h('div', { class: 'table-wrap' }, sel.el, holder), sel };
 }
 
+/** Why a car did not finish a race, for the tables and the notes. */
+export const WHY_OUT: Record<OutReason, { tag: string; long: string }> = {
+  wheel: { tag: 'WHEEL OFF', long: 'a wheel was torn off in a crash' },
+  steering: { tag: 'STEERING', long: 'the steering was broken in a crash' },
+  fuel: { tag: 'NO FUEL', long: 'the tank ran dry' },
+};
+
 export function createResultsScreen(app: AppApi, data: ResultsData): Screen {
   const { results, laps, season, event, conditions, record } = data;
   const menu = new Menu((k) => app.sfx(k));
@@ -48,7 +56,7 @@ export function createResultsScreen(app: AppApi, data: ResultsData): Screen {
   const mine = results.find((r) => GRID[r.car]!.driver.code === data.driver)!;
   const raceRows = results.map((r) => {
     const code = GRID[r.car]!.driver.code;
-    const time = r.finished ? (r.position === 1 || r.time === winnerTime ? formatTime(r.time) : `+${(r.time - winnerTime).toFixed(1)}s`) : `Lap ${Math.min(laps, r.lapsDone + 1)}/${laps}`;
+    const time = r.finished ? (r.position === 1 || r.time === winnerTime ? formatTime(r.time) : `+${(r.time - winnerTime).toFixed(1)}s`) : r.out ? 'DNF' : `Lap ${Math.min(laps, r.lapsDone + 1)}/${laps}`;
     return h(
       'tr',
       { class: code === data.driver ? 'me' : '' },
@@ -60,11 +68,12 @@ export function createResultsScreen(app: AppApi, data: ResultsData): Screen {
         h('span', { class: 'name' }, r.fullName),
         r.fastestLap && laps > 1 ? h('span', { class: 'tag fast' }, 'FASTEST LAP') : null,
         r.penalty > 0 ? h('span', { class: 'tag pen' }, `+${r.penalty} s  NO STOP`) : null,
+        r.out ? h('span', { class: 'tag pen' }, WHY_OUT[r.out].tag) : null,
       ),
       h('td', { class: 'dim car' }, r.team),
       h('td', { class: r.finished ? '' : 'dim' }, time),
       h('td', { class: 'num stops' }, r.stops > 0 ? String(r.stops) : '-'),
-      season ? h('td', { class: 'num pts' }, `+${pointsFor(r.position)}`) : null,
+      season ? h('td', { class: 'num pts' }, `+${r.out ? 0 : pointsFor(r.position)}`) : null,
     );
   });
   const raceTable = h(
@@ -104,7 +113,8 @@ export function createResultsScreen(app: AppApi, data: ResultsData): Screen {
   }
 
   const notes: HTMLElement[] = [];
-  if (mine.position === 1) notes.push(h('p', { class: 'note earned' }, '★ WINNER', h('small', null, `${event.gp}`)));
+  if (mine.out) notes.push(h('p', { class: 'note' }, '✖ RETIRED', h('small', null, WHY_OUT[mine.out].long)));
+  else if (mine.position === 1) notes.push(h('p', { class: 'note earned' }, '★ WINNER', h('small', null, `${event.gp}`)));
   else if (mine.position <= 3) notes.push(h('p', { class: 'note earned' }, '★ PODIUM', h('small', null, 'a place on the rostrum')));
   if (mine.fastestLap && laps > 1) notes.push(h('p', { class: 'note earned' }, '★ FASTEST LAP', h('small', null, formatLap(mine.bestLap))));
   if (record?.broken) {
@@ -114,7 +124,7 @@ export function createResultsScreen(app: AppApi, data: ResultsData): Screen {
   const payout = h(
     'div',
     { class: 'payout' },
-    h('div', { class: 'big-pos' }, mine.finished ? place(mine.position) : `${place(mine.position)}*`),
+    h('div', { class: 'big-pos' }, mine.out ? 'DNF' : mine.finished ? place(mine.position) : `${place(mine.position)}*`),
     h('div', { class: 'big-label' }, 'YOUR RESULT'),
     line('Started', place(mine.grid)),
     line('Best lap', formatLap(mine.bestLap)),
@@ -123,12 +133,15 @@ export function createResultsScreen(app: AppApi, data: ResultsData): Screen {
     mine.penalty > 0 ? line('Penalty', `+${mine.penalty} s  (no pit stop)`, 'bad') : null,
     line('Chassis', `${Math.round(mine.health * 100)}%`),
     line('Conditions', `${conditions.weather === 'rain' ? 'RAIN' : conditions.shower !== null ? 'DRY, THEN RAIN' : 'DRY'} · ${conditions.night ? 'NIGHT' : 'DAY'}`),
-    season ? line('Points', `+${pointsFor(mine.position)}`, 'total') : null,
+    season ? line('Points', `+${mine.out ? 0 : pointsFor(mine.position)}`, 'total') : null,
     ...notes,
     h('div', { class: 'actions' }, ...actions),
   );
 
   const columns: HTMLElement[] = [h('div', { class: 'table-wrap' }, h('h3', { class: 'section' }, 'RACE'), h('div', { class: 'table-scroll' }, raceTable))];
+  // A player who came in far down the order, or retired, has the row out of sight: the table is scrolled to it once the screen is up.
+  const mineRow = raceRows.find((row) => row.classList.contains('me'));
+  if (mineRow) requestAnimationFrame(() => mineRow.scrollIntoView({ block: 'nearest' }));
   if (block) {
     columns.push(block.el);
     menu.select(1, false, true);

@@ -283,7 +283,7 @@ export class App implements AppApi {
     if (!view || !this.touchOn() || !view.race.humans.length) return null;
     const race = view.race;
     const pit = !!race.track.pit;
-    const skip = (race.humansDone || race.canEndSession) && race.phase === 'running';
+    const skip = (race.humansDone || race.canEndSession) && race.phase === 'running' && !race.skipping;
     const w = window.innerWidth;
     const h = window.innerHeight;
     const key = `${w}x${h}${pit ? 'p' : ''}${skip ? 's' : ''}`;
@@ -692,7 +692,7 @@ export class App implements AppApi {
     const view = this.view;
     if (!view || view.race.kind !== 'qualifying') return;
     this.resume();
-    view.race.skip();
+    view.race.skipAhead();
   }
 
   /* ----------------------------------------------------------- race ending */
@@ -744,7 +744,8 @@ export class App implements AppApi {
     if (c.round !== null && this.champion) {
       const order = results.map((r) => GRID[r.car]!.driver.code);
       const fastest = results.find((r) => r.fastestLap) ?? results[0]!;
-      this.champion = recordRound(this.champion, { order, fastest: GRID[fastest.car]!.driver.code, weather: c.conditions.weather, night: c.conditions.night });
+      const out = results.filter((r) => r.out).map((r) => GRID[r.car]!.driver.code);
+      this.champion = recordRound(this.champion, { order, fastest: GRID[fastest.car]!.driver.code, weather: c.conditions.weather, night: c.conditions.night, out });
       this.persist();
       season = this.champion;
     }

@@ -74,9 +74,10 @@ describe('the conditions of a race', () => {
   });
 
   it('turns anything that is not a choice into the usual one', () => {
-    expect(cleanRace({ driver: 'XXX', laps: 99, difficulty: 'nope', width: 3, time: 1, weather: 'snow', setup: { tyre: 'ice', wing: 7, spring: -1 } })).toEqual(DEFAULT_RACE);
+    expect(cleanRace({ driver: 'XXX', laps: 99, difficulty: 'nope', width: 3, time: 1, weather: 'snow', setup: { tyre: 'ice', wing: 7, spring: -1, fuel: 9 } })).toEqual(DEFAULT_RACE);
     expect(cleanRace(null)).toEqual(DEFAULT_RACE);
     expect(cleanRace({ ...DEFAULT_RACE, driver: 'NOR', laps: 5, weather: 'rain' })).toMatchObject({ driver: 'NOR', laps: 5, weather: 'rain' });
+    expect(cleanRace({ ...DEFAULT_RACE, setup: { ...DEFAULT_RACE.setup, fuel: 0 } }).setup.fuel).toBe(0);
     // The setting of the width that was once there is simply gone: there is one road.
     expect(cleanRace({ ...DEFAULT_RACE, width: 'normal' })).not.toHaveProperty('width');
   });
@@ -102,6 +103,19 @@ describe('a championship', () => {
     expect(teams[0]!.team.name).toBe('Ferrari');
     expect(teams[0]!.points).toBe(2 * 25 + 2 * 18);
     expect(nextRound(season)).toBe(2);
+  });
+
+  it('gives no points to a driver who did not finish, and keeps who they were through storage', () => {
+    const second = codes.find((c) => c !== 'LEC')!;
+    let season = recordRound(newSeason(DEFAULT_RACE, 3), { ...roundOf('LEC'), out: [second, 'XXX', second] });
+    expect(season.rounds[0]!.out).toEqual([second]);
+    const table = driverStandings(season);
+    expect(table.find((d) => d.code === second)).toMatchObject({ points: 0, podiums: 0 });
+    expect(table.find((d) => d.code === 'LEC')).toMatchObject({ points: 25, wins: 1 });
+    expect(decodeSeason(JSON.parse(JSON.stringify(season)))).toEqual(season);
+    // A race that everybody finished keeps no list.
+    season = recordRound(newSeason(DEFAULT_RACE, 3), roundOf('LEC'));
+    expect(season.rounds[0]).not.toHaveProperty('out');
   });
 
   it('refuses a result that is not a whole grid, and a round after the last', () => {
