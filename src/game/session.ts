@@ -72,11 +72,12 @@ export interface Conditions {
  */
 export function conditionsFor(event: Event, settings: Pick<RaceSettings, 'time' | 'weather'>, seed: number): Conditions {
   const night = settings.time === 'auto' ? event.night : settings.time === 'night';
-  const weather: Weather = settings.weather === 'auto' ? (new Rng(hashInts(seed, 0x7a1)).next() < event.rain ? 'rain' : 'dry') : settings.weather;
+  const rainScale = 0.5;
+  const weather: Weather = settings.weather === 'auto' ? (new Rng(hashInts(seed, 0x7a1)).next() < event.rain * rainScale ? 'rain' : 'dry') : settings.weather;
   let shower: number | null = null;
   if (settings.weather === 'auto' && weather === 'dry') {
     const rng = new Rng(hashInts(seed, 0x5b0e));
-    const chance = Math.min(SHOWER.max, SHOWER.chance + SHOWER.perRain * event.rain);
+    const chance = rainScale * Math.min(SHOWER.max, SHOWER.chance + SHOWER.perRain * event.rain);
     const roll = rng.next();
     const when = rng.next();
     if (roll < chance) shower = lerp(SHOWER.from, SHOWER.to, when);

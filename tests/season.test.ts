@@ -37,8 +37,8 @@ describe('the conditions of a race', () => {
     expect(conditionsFor(spa, { time: 'night', weather: 'rain' }, 5)).toEqual({ night: true, weather: 'rain', shower: null });
     let wet = 0;
     for (let seed = 0; seed < 400; seed++) if (conditionsFor(spa, { time: 'auto', weather: 'auto' }, seed).weather === 'rain') wet++;
-    expect(wet / 400).toBeGreaterThan(0.28);
-    expect(wet / 400).toBeLessThan(0.48);
+    expect(wet / 400).toBeGreaterThan(0.14);
+    expect(wet / 400).toBeLessThan(0.24);
   });
 
   it('gives a dry race that was left to chance a shower now and then, in the middle of it: not likely, and never to a race set to dry or to rain', () => {
@@ -62,14 +62,16 @@ describe('the conditions of a race', () => {
       }
       return showers / dry;
     };
-    // A few races in a hundred where it hardly ever rains, one in six or so where it does: never more than SHOWER.max.
-    expect(share(yas)).toBeGreaterThan(0.02);
-    expect(share(yas)).toBeLessThan(0.09);
-    expect(share(spa)).toBeGreaterThan(0.09);
-    expect(share(spa)).toBeLessThanOrEqual(SHOWER.max + 0.02);
+    // Among dry starts, roughly 2% get a shower at Yas Marina and 8% at Spa.
+    const yasShowers = share(yas);
+    const spaShowers = share(spa);
+    expect(yasShowers).toBeGreaterThan(0.01);
+    expect(yasShowers).toBeLessThan(0.04);
+    expect(spaShowers).toBeGreaterThan(0.05);
+    expect(spaShowers).toBeLessThan(0.1);
     for (let seed = 0; seed < 500; seed++) {
-      expect(conditionsFor(spa, { time: 'auto', weather: 'dry' }, seed).shower).toBeNull();
-      expect(conditionsFor(spa, { time: 'auto', weather: 'rain' }, seed).shower).toBeNull();
+      expect(conditionsFor(spa, { time: 'auto', weather: 'dry' }, seed)).toMatchObject({ weather: 'dry', shower: null });
+      expect(conditionsFor(spa, { time: 'auto', weather: 'rain' }, seed)).toMatchObject({ weather: 'rain', shower: null });
     }
   });
 
