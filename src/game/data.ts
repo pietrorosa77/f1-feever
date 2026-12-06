@@ -32,8 +32,8 @@ export interface CarModel {
 }
 
 /**
- * How much bigger an F1 Feever car is than the open-wheeler of Turbo Mayhem (50 by 24 units). A Grand Prix road fits three cars
- * across, not ten, so the cars are big and the roads are made from them: see `ROAD_CARS`.
+ * How much bigger an F1 Feever car is than the open-wheeler of Turbo Mayhem (50 by 24 units). Road width is measured in
+ * car widths: see `ROAD_CARS`.
  */
 export const CAR_SCALE = 2.2;
 const BASE_LENGTH = 50;
@@ -184,8 +184,7 @@ export const THEMES: Record<ThemeId, Theme> = {
 /* --------------------------------------------------------------- road width */
 
 /**
- * How wide the road is, in car widths: a motorway of a track, room for eight cars abreast and some (it was five and a half, and was
- * made half as wide again). There is only this one.
+ * The base road width for every circuit, in car widths. Tight bends and nearby sections can leave less room.
  */
 export const ROAD_CARS = 12;
 /** The width of a road in units. */
@@ -492,7 +491,7 @@ export const pointsFor = (position: number): number => POINTS_TABLE[position - 1
 /**
  * The starting grid, in cars: how far the first row is behind the line, how far the rows are from one another, how far the second
  * column is behind the first (half a row, so that the cars do not sit side by side), and how far each column is from the middle of
- * the road, in widths of a car. The road is eight and a half cars across: the grid needs room to pull away without touching. `delay`
+ * the road, in widths of a car. The grid needs room to pull away without touching. `delay`
  * is how much later, in seconds, each row pulls away than the one before it (a field does not leave all at once, and a car late on
  * the throttle is not run into by the one behind): the computer drivers wait for it.
  */

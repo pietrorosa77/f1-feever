@@ -29,7 +29,7 @@ const EXCLUDE_ARC = 450 * PACE;
  * The pit lane, from the edge of the road outwards: a gap, the fast lane where the cars drive, and beside it a band as deep as a
  * car is long. In a race the band is the working lane, with the box of each team where a car stops to be serviced; in a session it
  * holds the garage bays, where a car waits nose to the lane. Then the barrier. It is all measured in cars, so what it holds are
- * whole cars: the fast lane is nearly two cars wide (the road is eight and a half), and a bay is half as wide again as a car.
+ * whole cars: the fast lane is nearly two cars wide, and a bay is half as wide again as a car.
  */
 const PIT_GAP = 30;
 const FAST_LANE = CAR_MODEL.width * 1.8;
@@ -48,15 +48,14 @@ export const PIT_BOX_GAP = BAY_WIDTH * 2 + 6;
 const PIT_HALF = 1500;
 const PIT_MIDDLE_FROM = -800;
 const PIT_MIDDLE_TO = 100;
-const PIT_MIDDLE_STEP = 100;
+const PIT_MIDDLE_LIMIT = 1200;
 /** Where the middle of the boxes is when the room is the same everywhere. */
 const PIT_MIDDLE_USUAL = -300;
-/** How much further apart than on a straight the bays of a pit lane may be put, on the inside of a bend. */
-const PIT_STRETCH = 1.4;
+/** How much further apart than on a straight the bays may be put, normally and when the usual layout cannot fit. */
+const PIT_STRETCH = { normal: 1.4, tight: 2.7 };
 /**
- * How much of the distance between two bays has to be left, at the far side of the bays, once they have been put further apart: a
- * lane in a bend that squeezes them by more puts the cars in them on top of one another. The wider the road, the further the lane is
- * from the middle of a bend, and the more it is squeezed.
+ * Prefer placements that keep this share of the spacing of the boxes and bays on a straight. Even when the lane is squeezed,
+ * the actual car positions must still clear one another.
  */
 const PIT_KEPT = 0.85;
 /** How deep a garage behind the barrier is when the circuit has the room for it. */
@@ -384,7 +383,7 @@ function planPit(L: number, s: Float64Array, n: number, x: Float64Array, y: Floa
   const zone: number[] = [];
   for (let i = 0; i < n; i++) {
     const u = signed(i);
-    if (u >= PIT_MIDDLE_FROM - reach && u <= PIT_MIDDLE_TO + reach) zone.push(i);
+    if (Math.abs(u) <= PIT_MIDDLE_LIMIT + reach) zone.push(i);
   }
   const gap = [new Float64Array(n).fill(Infinity), new Float64Array(n).fill(Infinity)];
   const bend = [new Float64Array(n).fill(Infinity), new Float64Array(n).fill(Infinity)];
@@ -408,9 +407,8 @@ function planPit(L: number, s: Float64Array, n: number, x: Float64Array, y: Floa
     }
   }
   // Where the boxes and the bays are along a lane on side `sd` that has its middle at `mid`. They are an even distance apart along
-  // their own line, which on the inside of a bend is shorter than the road: there they are put further apart (by a third at the
-  // most), so that the cars in the bays do not run into one another at their tails. Never closer together on the outside of a bend.
-  // `kept` is the least of the distance between two neighbours that is left on the line, when a bend squeezes it by more than that.
+  // their own line, which on the inside of a bend is shorter than the road. A candidate must also leave room at the actual
+  // car positions: a bent or folded offset line can have plenty of arc length even when two cars are too close.
   const ordered = zone.slice().sort((a, b) => signed(a) - signed(b));
   const us = ordered.map(signed);
   // The way the road's normal points at each of these samples, as the track will have it: the middle of the two roads that meet there.
@@ -427,11 +425,11 @@ function planPit(L: number, s: Float64Array, n: number, x: Float64Array, y: Floa
   const rows = TEAMS.map((_, t) => (t - (TEAMS.length - 1) / 2) * PIT_BOX_GAP);
   const bayRows = rows.flatMap((a) => [a - BAY_WIDTH / 2, a + BAY_WIDTH / 2]);
   const far = PIT_GAP + FAST_LANE + BAY_DEPTH;
-  const boxFar = PIT_GAP + FAST_LANE + WORK_LANE / 2;
-  const lay = (sd: 1 | -1, mid: number, farthest: number, arcs: readonly number[]): { at: number[]; kept: number } => {
+  const boxOffset = PIT_GAP + FAST_LANE + WORK_LANE / 2;
+  const bayOffset = PIT_GAP + FAST_LANE + BAY_DEPTH / 2;
+  const lay = (sd: 1 | -1, mid: number, stretch: number, arcs: readonly number[], offset: number, farthest = offset) => {
     // The line `farthest` from the edge of the road, as it is drawn: how long each stretch of it is next to the same stretch of the road.
     const cum = new Float64Array(us.length);
-    const line = new Float64Array(us.length);
     let px = 0;
     let py = 0;
     for (let j = 0; j < us.length; j++) {
@@ -442,18 +440,17 @@ function planPit(L: number, s: Float64Array, n: number, x: Float64Array, y: Floa
       if (j > 0) {
         const du = us[j]! - us[j - 1]!;
         const chord = Math.hypot(qx - px, qy - py);
-        cum[j] = cum[j - 1]! + du * clamp(chord / du, 1 / PIT_STRETCH, 1);
-        line[j] = line[j - 1]! + chord;
+        cum[j] = cum[j - 1]! + du * clamp(chord / du, 1 / stretch, 1);
       }
       px = qx;
       py = qy;
     }
     // The length of a line up to the distance u from the line, and the distance for a given length (both by sample).
-    const lengthAt = (of: Float64Array, u: number): number => {
+    const lengthAt = (u: number): number => {
       let j = 1;
       while (j < us.length - 1 && us[j]! < u) j++;
       const t = clamp((u - us[j - 1]!) / Math.max(1e-6, us[j]! - us[j - 1]!), 0, 1);
-      return lerp(of[j - 1]!, of[j]!, t);
+      return lerp(cum[j - 1]!, cum[j]!, t);
     };
     const distanceAt = (length: number): number => {
       let j = 1;
@@ -461,11 +458,30 @@ function planPit(L: number, s: Float64Array, n: number, x: Float64Array, y: Floa
       const t = clamp((length - cum[j - 1]!) / Math.max(1e-6, cum[j]! - cum[j - 1]!), 0, 1);
       return lerp(us[j - 1]!, us[j]!, t);
     };
-    const from = lengthAt(cum, mid);
+    const spot = (u: number): Pt => {
+      let j = 1;
+      while (j < us.length - 1 && us[j]! < u) j++;
+      const a = ordered[j - 1]!;
+      const b = ordered[j]!;
+      const t = clamp((u - us[j - 1]!) / (us[j]! - us[j - 1]!), 0, 1);
+      const nx = lerp(normals[j - 1]![0], normals[j]![0], t);
+      const ny = lerp(normals[j - 1]![1], normals[j]![1], t);
+      const d = sd * (lerp(hw[a]!, hw[b]!, t) + offset) / (Math.hypot(nx, ny) || 1);
+      return { x: lerp(x[a]!, x[b]!, t) + nx * d, y: lerp(y[a]!, y[b]!, t) + ny * d };
+    };
+    const from = lengthAt(mid);
     const at = arcs.map((a) => distanceAt(from + a));
+    const spots = at.map(spot);
     let kept = 1;
-    for (let j = 1; j < at.length; j++) kept = Math.min(kept, (lengthAt(line, at[j]!) - lengthAt(line, at[j - 1]!)) / (arcs[j]! - arcs[j - 1]!));
-    return { at, kept };
+    let clearance = Infinity;
+    for (let j = 1; j < spots.length; j++) {
+      const a = spots[j - 1]!;
+      const b = spots[j]!;
+      const distance = Math.hypot(b.x - a.x, b.y - a.y);
+      kept = Math.min(kept, distance / (arcs[j]! - arcs[j - 1]!));
+      clearance = Math.min(clearance, distance);
+    }
+    return { at, kept, clearance };
   };
 
   // The middle of the boxes goes where the lane falls the least short of the room it needs, on whichever side that is: the lane is
@@ -474,42 +490,55 @@ function planPit(L: number, s: Float64Array, n: number, x: Float64Array, y: Floa
   // bays have to stand clear of one another: a place where a bend squeezes them too much is the last to be chosen.
   const wantGap = PIT_SHOULDER + 30;
   const wantBend = PIT_SHOULDER * 3;
-  let middle = PIT_MIDDLE_USUAL;
-  let side: 1 | -1 = -1;
-  let best = -Infinity;
-  let bestFits = false;
-  for (let c = PIT_MIDDLE_FROM; c <= PIT_MIDDLE_TO; c += PIT_MIDDLE_STEP) {
-    for (const [k, sd] of [[1, -1], [0, 1]] as const) {
-      let short = 0;
-      for (const i of zone) {
-        const u = signed(i);
-        if (u < c - reach || u > c + reach) continue;
-        short += Math.max(0, wantGap - gap[k]![i]!) + Math.max(0, wantBend - bend[k]![i]!) * 0.5;
-      }
-      const kept = Math.min(lay(sd, c, far, bayRows).kept, lay(sd, c, boxFar, rows).kept);
-      const fits = kept >= PIT_KEPT;
-      // Where nothing falls short, the usual place wins. Where the bays cannot stand clear anywhere, the least squeezed place does.
-      const score = fits ? -short * (TRACK_SPACING / 100) - Math.abs(c - PIT_MIDDLE_USUAL) * 0.05 : kept;
-      if ((fits && !bestFits) || (fits === bestFits && score > best)) {
-        best = score;
-        bestFits = fits;
-        middle = c;
-        side = sd;
+  interface Placement {
+    middle: number;
+    side: 1 | -1;
+    boxes: number[];
+    bays: number[];
+    fits: boolean;
+    score: number;
+  }
+  const search = (from: number, to: number, step: number, stretch: number, best: Placement | null = null): Placement | null => {
+    for (let c = from; c <= to; c += step) {
+      for (const [k, sd] of [[1, -1], [0, 1]] as const) {
+        const service = lay(sd, c, stretch, rows, boxOffset);
+        const garage = lay(sd, c, stretch, bayRows, bayOffset, far);
+        if (service.clearance <= CAR_MODEL.length + 8 || garage.clearance <= CAR_MODEL.width + 4) continue;
+        if (service.at[0]! - BAY_WIDTH <= c - PIT_HALF || service.at.at(-1)! + BAY_WIDTH + 80 >= c + PIT_HALF ||
+            garage.at[0]! - BAY_WIDTH / 2 <= c - PIT_HALF || garage.at.at(-1)! + BAY_WIDTH / 2 >= c + PIT_HALF) continue;
+        const kept = Math.min(service.kept, garage.kept);
+        const fits = kept >= PIT_KEPT;
+        let short = 0;
+        for (const i of zone) {
+          const u = signed(i);
+          if (u < c - reach || u > c + reach) continue;
+          short += Math.max(0, wantGap - gap[k]![i]!) + Math.max(0, wantBend - bend[k]![i]!) * 0.5;
+        }
+        // Prefer room for the full lane; if the bays are squeezed, choose the least squeezed layout that still clears the cars.
+        const score = fits ? -short * (TRACK_SPACING / 100) - Math.abs(c - PIT_MIDDLE_USUAL) * 0.05 : kept;
+        if (!best || (fits && !best.fits) || (fits === best.fits && score > best.score)) {
+          best = { middle: c, side: sd, boxes: service.at, bays: garage.at, fits, score };
+        }
       }
     }
-  }
+    return best;
+  };
+  let placement = search(PIT_MIDDLE_FROM, PIT_MIDDLE_TO, 100, PIT_STRETCH.normal);
+  if (!placement?.fits) placement = search(-PIT_MIDDLE_LIMIT, PIT_MIDDLE_LIMIT, 50, PIT_STRETCH.tight, placement);
+  if (!placement) throw new Error('No pit lane fits around the start line.');
+  const { middle, side, boxes, bays } = placement;
   const entry = middle - PIT_HALF;
   const exit = middle + PIT_HALF;
   const arr = side === 1 ? shL : shR;
+  const fullFrom = us[us.findIndex((u) => u > entry) - 1]!;
+  const fullTo = us.find((u) => u >= exit)!;
   for (let i = 0; i < n; i++) {
     const u = signed(i);
-    // Wide at the straight, easing back to the usual run-off over 200 units either way.
-    const fade = clamp(Math.min((u - (entry - 220)) / 220, (exit + 220 - u) / 220), 0, 1);
+    // Keep both samples at each end of the lane wide enough when the shoulder is interpolated.
+    const fade = clamp(1 + Math.min(u - fullFrom, fullTo - u) / 220, 0, 1);
     if (fade > 0) arr[i] = Math.max(arr[i]!, lerp(arr[i]!, PIT_SHOULDER, fade));
   }
 
-  const boxes = lay(side, middle, boxFar, rows).at;
-  const bays = lay(side, middle, far, bayRows).at;
   // Behind the barrier, the garages: as deep as the room along the length of the boxes allows (a barrier and a margin are in
   // between), or not at all.
   const beside = side === 1 ? 0 : 1;
@@ -528,9 +557,9 @@ function planPit(L: number, s: Float64Array, n: number, x: Float64Array, y: Floa
     exit,
     laneOffset: PIT_GAP + FAST_LANE / 2,
     laneWidth: FAST_LANE,
-    boxOffset: PIT_GAP + FAST_LANE + WORK_LANE / 2,
+    boxOffset,
     workWidth: WORK_LANE,
-    bayOffset: PIT_GAP + FAST_LANE + BAY_DEPTH / 2,
+    bayOffset,
     bayWidth: BAY_WIDTH,
     bayDepth: BAY_DEPTH,
     garage,

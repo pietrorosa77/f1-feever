@@ -131,7 +131,7 @@ export function createPaddockScreen(app: AppApi): Screen {
   menu.add({ el: wingSel.el, ...arrows(wingSel) });
   menu.add({ el: springSel.el, ...arrows(springSel) });
   menu.add({ el: fuelSel.el, ...arrows(fuelSel) });
-  const startBtn = h('button', { class: 'btn big primary', type: 'button' }, info.settings.qualifying === 'full' ? 'GO TO QUALIFYING' : 'START RACE');
+  const startBtn = h('button', { class: 'btn big primary', type: 'button' }, info.settings.qualifying === 'full' ? 'GO TO QUALIFYING' : 'GO TO STARTING GRID');
   const backBtn = h('button', { class: 'btn', type: 'button' }, 'QUIT TO MENU');
   menu.add({
     el: startBtn,

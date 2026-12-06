@@ -48,6 +48,33 @@ describe('a career', () => {
     expect(c.version).toBe(CAREER_VERSION);
   });
 
+  it('adds a custom pilot to the chosen starter team without changing the quick race roster', () => {
+    const c = newCareer({ name: '  Mia   de Vries  ', age: 24, team: 'haas' }, 31);
+    const { team, driver } = playerSeat(c);
+    expect(TEAMS[team]!.id).toBe('haas');
+    expect(driver).toMatchObject({ name: 'Mia de Vries', surname: 'de Vries', age: 24, until: FIRST_YEAR + 2, slug: '' });
+    checkGrid(c, 'custom pilot');
+    expect(GRID.some((e) => e.driver.code === c.player)).toBe(false);
+
+    applyRoster(c.teams);
+    expect(GRID.find((e) => e.driver.code === c.player)?.driver).toEqual(driver);
+    resetRoster();
+    expect(GRID.some((e) => e.driver.code === 'CAM')).toBe(true);
+    expect(GRID.some((e) => e.driver.code === c.player)).toBe(false);
+  });
+
+  it('rejects blank names, ages outside the career range, and teams without a starter offer', () => {
+    const pilot = { name: 'Rookie', age: 20, team: 'audi' };
+    expect(() => newCareer({ ...pilot, name: '  ' }, 31)).toThrow('pilot name');
+    expect(() => newCareer({ ...pilot, age: 17 }, 31)).toThrow('Choose an age');
+    expect(() => newCareer({ ...pilot, age: 36 }, 31)).toThrow('Choose an age');
+    expect(() => newCareer({ ...pilot, team: 'ferrari' }, 31)).toThrow('starting seat');
+
+    const c = newCareer({ ...pilot, age: RETIRE_AGE }, 31);
+    expect(playerSeat(c).driver.surname).toBe('Rookie');
+    expect(planOffseason(c, standingsOf(c, 1)).fate).toBe('retires');
+  });
+
   it('retires every driver who is 35 or more at the end of the season, and brings up new ones with new names', () => {
     const c = newCareer('LEC', 11);
     const old = drivers(c).filter((d) => d.age >= RETIRE_AGE).map((d) => d.code);

@@ -102,6 +102,8 @@ function helmetColor(rng: Rng): string {
 }
 
 export interface NewDriver {
+  /** The player's chosen name; other new drivers get generated names. */
+  name?: string;
   age: number;
   skill: number;
   /** The skill this driver grows into; without it, what a driver of this age and skill usually has. */
@@ -110,21 +112,29 @@ export interface NewDriver {
   until: number;
 }
 
-/** A driver nobody has seen before: a name from a country, and the code, the number and the helmet no one else on the grid has. */
+/** A new driver with a custom or generated name, and a code and number unique on the grid. */
 export function makeDriver(rng: Rng, taken: Taken, spec: NewDriver): Driver {
   let nation = rng.pick(NATIONS);
-  let first = rng.pick(nation.first);
-  let surname = rng.pick(nation.last);
-  for (let tries = 0; tries < 60 && (taken.names.has(`${first} ${surname}`) || taken.surnames.has(surname)); tries++) {
-    nation = rng.pick(NATIONS);
+  let first: string;
+  let surname: string;
+  if (spec.name) {
+    const split = spec.name.indexOf(' ');
+    first = split < 0 ? spec.name : spec.name.slice(0, split);
+    surname = spec.name.slice(split + 1);
+  } else {
     first = rng.pick(nation.first);
     surname = rng.pick(nation.last);
+    for (let tries = 0; tries < 60 && (taken.names.has(`${first} ${surname}`) || taken.surnames.has(surname)); tries++) {
+      nation = rng.pick(NATIONS);
+      first = rng.pick(nation.first);
+      surname = rng.pick(nation.last);
+    }
   }
   const code = codeFor(first, surname, taken.codes);
   let number = rng.int(2, 99);
   for (let tries = 0; tries < 200 && taken.numbers.has(number); tries++) number = rng.int(2, 99);
   for (let n = 2; taken.numbers.has(number) && n <= 99; n++) number = n;
-  const name = `${first} ${surname}`;
+  const name = spec.name || `${first} ${surname}`;
   taken.codes.add(code);
   taken.numbers.add(number);
   taken.names.add(name);

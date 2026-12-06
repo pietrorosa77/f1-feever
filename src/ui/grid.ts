@@ -1,5 +1,6 @@
 import type { Action } from '../core/input';
 import type { Event } from '../game/calendar';
+import { TYRES, TYRE_ORDER, type TyreId, type Weather } from '../game/data';
 import type { QualiResultEntry } from '../game/race';
 import { GRID } from '../game/roster';
 import { formatLap } from '../render/hud';
@@ -7,18 +8,21 @@ import { h } from './dom';
 import { Menu } from './menu';
 import { holderText } from './records';
 import { place, WHY_OUT } from './results';
+import { selector } from './selector';
 import type { AppApi, RecordNote, Screen } from './types';
 
-/** What the grid screen shows: how the qualifying session ended. */
+type GridEntry = Pick<QualiResultEntry, 'car' | 'position' | 'color' | 'fullName' | 'team'> &
+  Partial<Pick<QualiResultEntry, 'best' | 'laps' | 'out'>>;
+
+/** The order and starting conditions of the upcoming race. */
 export interface GridData {
-  entries: QualiResultEntry[];
+  entries: readonly GridEntry[];
   event: Event;
   /** The code of the driver the player had. */
   driver: string;
-  /** The length of the session, in seconds. */
-  length: number;
-  /** The record of the lap of a session on this circuit, after this one. */
-  record: RecordNote | null;
+  weather: Weather;
+  tyre: TyreId;
+  qualifying?: { length: number; record: RecordNote | null };
 }
 
 const chip = (color: string): HTMLElement => h('span', { class: 'chip-color', style: `background:${color}` });
@@ -26,60 +30,90 @@ const line = (label: string, value: string, cls = ''): HTMLElement => h('div', {
 
 const gapText = (best: number, pole: number): string => (!Number.isFinite(best) ? '' : best === pole ? '' : `+${(best - pole).toFixed(3)}`);
 
-/** The starting grid of the race, from the qualifying session: who is on pole, and where the player starts. */
+/** The starting grid and tyre choice. The countdown doesn't start until the player confirms. */
 export function createGridScreen(app: AppApi, data: GridData): Screen {
-  const { entries, event } = data;
+  const { entries, event, qualifying } = data;
   const menu = new Menu((k) => app.sfx(k));
   const pole = entries[0]!;
   const mine = entries.find((r) => GRID[r.car]!.driver.code === data.driver)!;
+  const mineBest = mine.best ?? Infinity;
+  const poleBest = pole.best ?? Infinity;
   const rows = entries.map((r) => {
     const code = GRID[r.car]!.driver.code;
+    const best = r.best ?? Infinity;
     return h(
       'tr',
       { class: code === data.driver ? 'me' : '' },
       h('td', { class: 'pos' }, String(r.position)),
       h('td', null, chip(r.color), h('span', { class: 'name' }, r.fullName), r.out ? h('span', { class: 'tag pen' }, WHY_OUT[r.out].tag) : null),
       h('td', { class: 'dim car' }, r.team),
-      h('td', { class: Number.isFinite(r.best) ? '' : 'dim' }, Number.isFinite(r.best) ? formatLap(r.best) : 'NO TIME'),
-      h('td', { class: 'dim gap' }, gapText(r.best, pole.best)),
+      qualifying ? h('td', { class: Number.isFinite(best) ? '' : 'dim' }, Number.isFinite(best) ? formatLap(best) : 'NO TIME') : null,
+      qualifying ? h('td', { class: 'dim gap' }, gapText(best, poleBest)) : null,
     );
   });
   const table = h(
     'table',
     { class: 'tbl' },
-    h('thead', null, h('tr', null, h('th', null, 'P'), h('th', null, 'DRIVER'), h('th', { class: 'car' }, 'TEAM'), h('th', null, 'BEST LAP'), h('th', null, 'GAP'))),
+    h('thead', null, h('tr', null, h('th', null, 'P'), h('th', null, 'DRIVER'), h('th', { class: 'car' }, 'TEAM'), qualifying ? h('th', null, 'BEST LAP') : null, qualifying ? h('th', null, 'GAP') : null)),
     h('tbody', null, ...rows),
   );
 
+  let tyre = data.tyre;
+  const wet = data.weather === 'rain';
+  const advice = h('p', { class: 'grid-tyre-advice', role: 'status' });
+  const refreshAdvice = (): void => {
+    advice.textContent = wet
+      ? tyre === 'wet' ? 'Wet tyres recommended for this start.' : 'Wet tyres recommended: slicks have very little grip in rain.'
+      : tyre === 'wet' ? 'Choose a slick for the dry start; wets wear quickly on dry asphalt.' : 'Slicks are recommended for the dry start.';
+  };
+  const tyreSel = selector(
+    'START TYRES',
+    () => [h('span', { class: 'sel-inline' }, h('span', { class: 'swatch', style: `background:${TYRES[tyre].color}` }), h('strong', null, TYRES[tyre].name))],
+    (dir) => {
+      tyre = TYRE_ORDER[(TYRE_ORDER.indexOf(tyre) + dir + TYRE_ORDER.length) % TYRE_ORDER.length]!;
+      tyreSel.refresh();
+      refreshAdvice();
+      app.sfx('move');
+    },
+  );
+  refreshAdvice();
   const start = h('button', { class: 'btn big primary', type: 'button' }, 'START RACE');
   const quit = h('button', { class: 'btn', type: 'button' }, 'MAIN MENU');
-  menu.add({ el: start, onActivate: () => (app.sfx('select'), app.startFromGrid()) });
+  menu.add({ el: tyreSel.el, onLeft: () => tyreSel.step(-1), onRight: () => tyreSel.step(1), onActivate: () => menu.handle('down') });
+  menu.add({ el: start, onActivate: () => (app.sfx('select'), app.startFromGrid(tyre)) });
   menu.add({ el: quit, onActivate: () => (app.sfx('back'), app.toTitle()) });
 
   const notes: HTMLElement[] = [];
-  const rec = data.record;
+  const rec = qualifying?.record;
   if (rec?.broken) notes.push(h('p', { class: 'note earned' }, rec.record.you ? '★ NEW TRACK RECORD' : '★ NEW TRACK RECORD  (SET BY A COMPUTER DRIVER)', h('small', null, `${formatLap(rec.record.time)}  ·  ${holderText(rec.record)}`)));
-  if (mine.position === 1) notes.push(h('p', { class: 'note earned' }, '★ POLE POSITION', h('small', null, formatLap(mine.best))));
-  else if (mine.out) notes.push(h('p', { class: 'note' }, '✖ OUT OF THE SESSION', h('small', null, `${WHY_OUT[mine.out].long}${Number.isFinite(mine.best) ? '' : ': you start from the back of the grid'}`)));
-  else if (!Number.isFinite(mine.best)) notes.push(h('p', { class: 'note' }, 'NO TIME SET', h('small', null, 'you start from the back of the grid')));
+  if (mine.position === 1 && (!qualifying || Number.isFinite(mineBest))) notes.push(h('p', { class: 'note earned' }, '★ POLE POSITION', qualifying ? h('small', null, formatLap(mineBest)) : null));
+  else if (mine.out) notes.push(h('p', { class: 'note' }, '✖ OUT OF THE SESSION', h('small', null, `${WHY_OUT[mine.out].long}${Number.isFinite(mineBest) ? '' : ': you start from the back of the grid'}`)));
+  else if (qualifying && !Number.isFinite(mineBest)) notes.push(h('p', { class: 'note' }, 'NO TIME SET', h('small', null, 'you start from the back of the grid')));
 
   const payout = h(
     'div',
     { class: 'payout' },
     h('div', { class: 'big-pos' }, place(mine.position)),
     h('div', { class: 'big-label' }, 'YOU START'),
-    line('Your lap', Number.isFinite(mine.best) ? formatLap(mine.best) : 'NO TIME'),
-    line('Laps run', String(mine.laps)),
-    line('Pole', `${GRID[pole.car]!.driver.code}  ${Number.isFinite(pole.best) ? formatLap(pole.best) : ''}`),
-    rec ? line('Pole record', `${formatLap(rec.record.time)}  ${rec.record.you ? '(yours)' : ''}`.trim(), rec.record.you ? 'total' : '') : null,
-    line('Session', `${Math.round(data.length / 60)} min`),
-    ...notes,
+    h('div', { class: 'forecast' }, h('span', { class: `pill-tag${wet ? ' rain' : ''}` }, wet ? 'RAIN AT START' : 'DRY AT START')),
+    tyreSel.el,
+    advice,
     h('div', { class: 'actions' }, start, quit),
+    qualifying ? line('Your lap', Number.isFinite(mineBest) ? formatLap(mineBest) : 'NO TIME') : null,
+    qualifying ? line('Laps run', String(mine.laps ?? 0)) : null,
+    line('Pole', `${GRID[pole.car]!.driver.code}  ${Number.isFinite(poleBest) ? formatLap(poleBest) : ''}`),
+    rec ? line('Pole record', `${formatLap(rec.record.time)}  ${rec.record.you ? '(yours)' : ''}`.trim(), rec.record.you ? 'total' : '') : null,
+    qualifying ? line('Session', `${Math.round(qualifying.length / 60)} min`) : null,
+    ...notes,
   );
 
-  // A player who starts far down the grid has the row out of sight: the table is scrolled to it once the screen is up.
+  const tableWrap = h('div', { class: 'table-wrap' }, h('h3', { class: 'section' }, qualifying ? 'QUALIFYING' : 'GRID BY PACE'), h('div', { class: 'table-scroll' }, table));
+  // Scroll the grid table, not the whole screen: the tyre choice stays in view on phones.
   const mineRow = rows.find((row) => row.classList.contains('me'));
-  if (mineRow) requestAnimationFrame(() => mineRow.scrollIntoView({ block: 'nearest' }));
+  if (mineRow) requestAnimationFrame(() => {
+    const hidden = mineRow.getBoundingClientRect().bottom - tableWrap.getBoundingClientRect().bottom;
+    if (hidden > 0) tableWrap.scrollTop += hidden;
+  });
 
   const el = h(
     'div',
@@ -87,8 +121,8 @@ export function createGridScreen(app: AppApi, data: GridData): Screen {
     h(
       'div',
       { class: 'panel full' },
-      h('div', { class: 'garage-head' }, h('h2', null, 'STARTING GRID'), h('div', { class: 'head-right' }, h('span', { class: 'label' }, `QUALIFYING  ·  ${event.venue.toUpperCase()}`))),
-      h('div', { class: 'results-body single' }, h('div', { class: 'table-wrap' }, h('h3', { class: 'section' }, 'QUALIFYING'), h('div', { class: 'table-scroll' }, table)), payout),
+      h('div', { class: 'garage-head' }, h('h2', null, 'STARTING GRID'), h('div', { class: 'head-right' }, h('span', { class: 'label' }, `${qualifying ? 'QUALIFYING' : 'GRID BY PACE'}  ·  ${event.venue.toUpperCase()}`))),
+      h('div', { class: 'results-body single' }, tableWrap, payout),
     ),
   );
 

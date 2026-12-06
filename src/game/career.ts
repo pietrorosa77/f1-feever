@@ -1,6 +1,6 @@
 import { Rng, hashInts } from '../core/rng';
 import { makeDriver, takenBy } from './names';
-import { FIRST_YEAR, RETIRE_AGE, TEAMS, baseRoster, strengthOf, type Driver, type RosterTeam } from './roster';
+import { FIRST_YEAR, RETIRE_AGE, TEAMS, baseRoster, strengthOf, teamIndex, type Driver, type RosterTeam } from './roster';
 
 /**
  * A career: season after season on a grid that changes. At the end of a season every driver is a year older and those who are
@@ -40,13 +40,47 @@ export interface Career {
   history: Honours[];
 }
 
-export function newCareer(player: string, seed: number): Career {
+export interface CareerPilot {
+  name: string;
+  age: number;
+  team: string;
+}
+
+export const MIN_PILOT_AGE = 18;
+export const PILOT_NAME_LIMIT = 32;
+
+/** The three least competitive cars on the original grid offer a seat to a new pilot. */
+export const CAREER_STARTER_TEAMS = baseRoster()
+  .map(({ ratings }, i) => ({ team: TEAMS[i]!, strength: strengthOf(ratings) }))
+  .sort((a, b) => a.strength - b.strength)
+  .slice(0, 3)
+  .map(({ team }) => team);
+
+/** A new custom career, or the original 2026 grid when restoring a pre-career save. */
+export function newCareer(player: string | CareerPilot, seed: number): Career {
   const teams = baseRoster();
-  const own = teams.flatMap((t) => t.drivers).find((d) => d.code === player);
-  if (!own) throw new Error(`Unknown driver: ${player}`);
+  const drivers = teams.flatMap((t) => t.drivers);
+  let own: Driver;
+  if (typeof player === 'string') {
+    const driver = drivers.find((d) => d.code === player);
+    if (!driver) throw new Error(`Unknown driver: ${player}`);
+    own = driver;
+  } else {
+    const name = player.name.trim().replace(/\s+/g, ' ');
+    if (!name || name.length > PILOT_NAME_LIMIT) throw new Error(`Enter a pilot name of up to ${PILOT_NAME_LIMIT} characters.`);
+    if (!Number.isInteger(player.age) || player.age < MIN_PILOT_AGE || player.age > RETIRE_AGE) {
+      throw new Error(`Choose an age from ${MIN_PILOT_AGE} to ${RETIRE_AGE}.`);
+    }
+    if (!CAREER_STARTER_TEAMS.some((t) => t.id === player.team)) throw new Error('Choose a team that offers a starting seat.');
+    const skill = ROOKIE.skill + ROOKIE.perYear * (Math.min(player.age, ROOKIE.maxAge) - ROOKIE.minAge);
+    own = makeDriver(new Rng(hashInts(seed, 0xcafe)), takenBy(drivers), {
+      name, age: player.age, skill, until: FIRST_YEAR + CONTRACT.player - 1,
+    });
+    teams[teamIndex(player.team)]!.drivers[1] = own;
+  }
   // The player's contract: three seasons, or what he has if that is longer.
   own.until = Math.max(own.until, FIRST_YEAR + CONTRACT.player - 1);
-  return { version: CAREER_VERSION, year: FIRST_YEAR, seed: seed >>> 0, player, teams, history: [] };
+  return { version: CAREER_VERSION, year: FIRST_YEAR, seed: seed >>> 0, player: own.code, teams, history: [] };
 }
 
 /* ----------------------------------------------------------------- rules */
@@ -55,7 +89,7 @@ const CONTRACT = { min: 1, max: 3, rookie: 2, player: 3 } as const;
 /** How much a team likes the driver it has: it keeps him unless another is this much better. */
 const LOYALTY = 0.05;
 /** The newcomers: how old they are, and the skill they start with and may grow into. */
-const ROOKIE = { minAge: 18, maxAge: 22, skill: 0.885, spread: 0.04, perYear: 0.004 } as const;
+const ROOKIE = { minAge: MIN_PILOT_AGE, maxAge: 22, skill: 0.885, spread: 0.04, perYear: 0.004 } as const;
 const SKILL_MIN = 0.86;
 const SKILL_FLOOR = 0.88;
 const SKILL_SPAN = 0.12;

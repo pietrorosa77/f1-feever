@@ -32,6 +32,24 @@
   font-weight: 700;
 }
 
+.pilot-name {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.22);
+  color: var(--text);
+  font: inherit;
+  font-weight: 700;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.pilot-name:focus {
+  outline: 2px solid var(--accent);
+}
+
 .car-card .race-card {
   margin: 0 0 12px;
 }
@@ -102,6 +120,42 @@
   background: rgba(90, 100, 200, 0.25);
   border-color: rgba(160, 170, 255, 0.55);
   color: #cdd3ff;
+}
+
+.grid .forecast {
+  margin-bottom: 8px;
+}
+
+.grid .selector {
+  gap: 6px;
+  padding: 6px 8px;
+  min-height: 44px;
+}
+
+.grid .row-label {
+  flex: 0 1 68px;
+  font-size: 11px;
+}
+
+.grid .arrow {
+  width: 30px;
+  height: 30px;
+  flex: none;
+}
+
+.grid .sel-inline {
+  gap: 5px;
+}
+
+.grid .sel-inline .swatch {
+  width: 14px;
+  height: 12px;
+}
+
+.grid-tyre-advice {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--dim);
 }
 
 .panel-head .label {

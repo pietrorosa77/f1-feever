@@ -30,7 +30,7 @@ describe('the 26 circuits', () => {
         if (t.shL[i]! < MIN_SHOULDER - 0.5 || t.shR[i]! < MIN_SHOULDER - 0.5) faults.push(`run-off ${i}`);
       }
       expect(faults, label).toEqual([]);
-      // Eight and a half cars across and a little more where the road swells: never one of the narrower roads of old.
+      // The wide sections reach the configured road width without growing far beyond it.
       expect(widest * 2, label).toBeGreaterThan(ROAD_WIDTH * 0.95);
       expect(widest * 2, label).toBeLessThan(ROAD_WIDTH * 1.2);
     }

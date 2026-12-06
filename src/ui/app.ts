@@ -9,18 +9,18 @@ import { loadCareer, loadRecords, loadSettings, saveCareer, saveRecords, saveSet
 import { TouchInput, touchLayout, touchWanted, type TapButton, type TouchLayout } from '../core/touch';
 import { CALENDAR, CIRCUITS, type Event } from '../game/calendar';
 import { buildCircuit } from '../game/circuit';
-import { completeOffseason, newCareer, planOffseason, playerSeat, type Career, type Choice, type Plan, type Report, type Standings } from '../game/career';
+import { completeOffseason, newCareer, planOffseason, playerSeat, type Career, type CareerPilot, type Choice, type Plan, type Report, type Standings } from '../game/career';
 import { newSeason, nextRound as seasonRound, recordRound, seasonOver, standingsOf, type Season } from '../game/championship';
-import type { Setup } from '../game/data';
+import type { Setup, TyreId } from '../game/data';
 import type { Race } from '../game/race';
 import { recordOf, submitLap, type RecordBook, type RecordKind } from '../game/records';
 import { GRID, TEAMS, applyRoster, resetRoster } from '../game/roster';
-import { DEFAULT_RACE, conditionsFor, createQualifying, createRace, roundSeed, type Conditions, type RaceSettings } from '../game/session';
+import { DEFAULT_RACE, conditionsFor, createQualifying, createRace, gridOrder, roundSeed, type Conditions, type RaceSettings } from '../game/session';
 import { RaceView } from '../render/raceView';
 import type { TouchView } from '../render/touchHud';
 import { createCreditsScreen } from './credits';
 import { clear } from './dom';
-import { createGridScreen } from './grid';
+import { createGridScreen, type GridData } from './grid';
 import { createOffseasonScreen, createFutureScreen } from './offseason';
 import { createPaddockScreen } from './paddock';
 import { createPauseScreen } from './pause';
@@ -582,12 +582,12 @@ export class App implements AppApi {
   }
 
   /** A new career: the grid of 2026, and its first season (the career in the save slot, if any, is replaced). */
-  startSeason(settings: RaceSettings): void {
+  startSeason(settings: RaceSettings, pilot: CareerPilot): void {
     resetRoster();
-    const career = newCareer(settings.driver, randomSeed());
+    const career = newCareer(pilot, randomSeed());
     applyRoster(career.teams);
     this.career_ = career;
-    this.champion = newSeason({ ...settings, setup: { ...settings.setup } }, randomSeed());
+    this.champion = newSeason({ ...settings, driver: career.player }, randomSeed());
     this.winterState = null;
     this.persist();
     this.goPaddock();
@@ -607,14 +607,14 @@ export class App implements AppApi {
     if (!info || !this.champion) return;
     this.current = {
       event: info.event,
-      settings: this.champion.settings,
+      settings: { ...info.settings, setup: { ...info.settings.setup } },
       conditions: info.conditions,
       seed: roundSeed(this.champion.seed, info.round),
       round: info.round,
       circuit: -1,
       grid: null,
     };
-    this.startRace();
+    this.prepareRace();
   }
 
   startQuickRace(settings: RaceSettings, circuit: number): void {
@@ -626,7 +626,7 @@ export class App implements AppApi {
     this.career_ = null;
     this.winterState = null;
     this.current = { event, settings: { ...settings, setup: { ...settings.setup } }, conditions: this.conditions(event, settings, seed), seed, round: null, circuit, grid: null };
-    this.startRace();
+    this.prepareRace();
   }
 
   raceAgain(): void {
@@ -640,6 +640,30 @@ export class App implements AppApi {
     this.music('menu');
     this.backdrop(true);
     this.mount(createFinaleScreen(this));
+  }
+
+  /** Qualifying comes first, or the same pre-race grid with positions set by pace. */
+  private prepareRace(): void {
+    const c = this.current;
+    if (!c) return;
+    if (c.settings.qualifying === 'full') {
+      this.startRace();
+    } else {
+      c.grid = gridOrder(c.seed, c.conditions.weather === 'rain');
+      const entries = c.grid.map((car, i) => {
+        const { driver, team } = GRID[car]!;
+        return { car, position: i + 1, fullName: driver.name, team: team.name, color: team.livery.primary };
+      });
+      this.showGrid(c, entries);
+    }
+  }
+
+  private showGrid(c: Current, entries: GridData['entries'], qualifying?: GridData['qualifying']): void {
+    this.mode = 'results';
+    if (this.view) this.view.paused = true;
+    this.backdrop(true);
+    this.mount(createGridScreen(this, { entries, event: c.event, driver: c.settings.driver, weather: c.conditions.weather, tyre: c.settings.setup.tyre, qualifying }));
+    this.music('menu');
   }
 
   /**
@@ -684,7 +708,10 @@ export class App implements AppApi {
     this.startRace();
   }
 
-  startFromGrid(): void {
+  startFromGrid(tyre: TyreId): void {
+    const c = this.current;
+    if (!c?.grid) throw new Error('The race is not ready to start.');
+    c.settings.setup.tyre = tyre;
     this.startRace();
   }
 
@@ -720,14 +747,11 @@ export class App implements AppApi {
     const c = this.current;
     if (!view || !c) return;
     const race = view.race;
-    c.grid = race.gridFromSession();
+    const entries = race.qualifyingResults();
+    c.grid = entries.map((r) => r.car);
     const record = this.collectRecords(race, c, 'quali');
-    this.mode = 'results';
-    view.paused = true;
     this.raceEnded = false;
-    this.backdrop(true);
-    this.mount(createGridScreen(this, { entries: race.qualifyingResults(), event: c.event, driver: c.settings.driver, length: race.sessionLength, record }));
-    this.music('menu');
+    this.showGrid(c, entries, { length: race.sessionLength, record });
   }
 
   private finishRace(): void {

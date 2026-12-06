@@ -49,6 +49,16 @@ describe('the saved career', () => {
     expect(loaded!.season!.rounds[0]!.order).toEqual(roundOf(codes, codes[3]!).order);
   });
 
+  it('restores a custom pilot as the active driver without requiring their code on the original grid', () => {
+    const career = newCareer({ name: 'Noa Martin', age: 19, team: 'cadillac' }, 12);
+    applyRoster(career.teams);
+    const result = roundOf(GRID.map((e) => e.driver.code), career.player);
+    const season = recordRound(newSeason({ ...DEFAULT_RACE, driver: career.player }, 13), result);
+    saveCareer({ career, season });
+    resetRoster();
+    expect(loadCareer()).toEqual({ career, season });
+  });
+
   it('is made from a championship saved before there were careers: it is the first season of one, on the grid of 2026', () => {
     const codes = GRID.map((e) => e.driver.code);
     const legacy = recordRound(newSeason({ ...DEFAULT_RACE, driver: 'NOR' }, 21), roundOf(codes, 'NOR'));

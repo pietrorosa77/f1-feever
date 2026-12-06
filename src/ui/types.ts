@@ -1,9 +1,9 @@
 import type { Action } from '../core/input';
 import type { Settings } from '../core/storage';
 import type { Event } from '../game/calendar';
-import type { Career, Choice, Honours, Plan, Report } from '../game/career';
+import type { Career, CareerPilot, Choice, Honours, Plan, Report } from '../game/career';
 import type { Season } from '../game/championship';
-import type { Setup } from '../game/data';
+import type { Setup, TyreId } from '../game/data';
 import type { RaceResultEntry } from '../game/race';
 import type { LapRecord, RecordBook, RecordKind } from '../game/records';
 import type { Conditions, RaceSettings } from '../game/session';
@@ -102,9 +102,9 @@ export interface AppApi {
 
   /** Goes on with the saved career. */
   continueSeason(): void;
-  /** Starts a new career (the saved one, if any, is replaced). */
-  startSeason(settings: RaceSettings): void;
-  /** Starts a single race on a circuit (the index of one of the circuits). */
+  /** Starts a new career with a custom pilot (the saved one, if any, is replaced). */
+  startSeason(settings: RaceSettings, pilot: CareerPilot): void;
+  /** Opens qualifying or the starting grid for a single race on a circuit. */
   startQuickRace(settings: RaceSettings, circuit: number): void;
   /** The paddock to the grid: the next round of the championship starts. */
   beginRound(): void;
@@ -112,8 +112,8 @@ export interface AppApi {
   afterResults(): void;
   /** After a quick race: the same race on the same circuit again. */
   raceAgain(): void;
-  /** From the starting grid screen: the race starts, from the grid that the qualifying session made. */
-  startFromGrid(): void;
+  /** Confirms the starting tyres and begins the race countdown. */
+  startFromGrid(tyre: TyreId): void;
   /** In a qualifying session: ends it at once (the rest of it is run without anybody watching). */
   endSession(): void;
   resume(): void;

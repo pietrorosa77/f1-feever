@@ -1,6 +1,7 @@
 import type { Action } from '../core/input';
 import { loadSetup, saveSetup } from '../core/storage';
 import { CIRCUITS, kmLabel } from '../game/calendar';
+import { CAREER_STARTER_TEAMS, MIN_PILOT_AGE, PILOT_NAME_LIMIT } from '../game/career';
 import { buildCircuit } from '../game/circuit';
 import {
   DIFFICULTIES,
@@ -33,7 +34,7 @@ const wrap = (v: number, dir: number, n: number): number => (((v + dir) % n) + n
 const barOf = (rating: number): number => Math.round(((rating - 2) / 3) * 100);
 
 const TITLE: Record<SetupMode, string> = { season: 'NEW CAREER', race: 'QUICK RACE' };
-const START: Record<SetupMode, string> = { season: 'START CAREER', race: 'START RACE' };
+const START: Record<SetupMode, string> = { season: 'START CAREER', race: 'CONTINUE' };
 
 const TIME_TEXT = {
   auto: ['AUTO', 'as the real race: the night races run under the lights'],
@@ -47,7 +48,7 @@ const WEATHER_TEXT = {
 } as const;
 const QUALI_TEXT = {
   full: ['FULL SESSION', 'five minutes to set a lap: the grid is made from the times'],
-  skip: ['SKIP', 'the grid is made from the pace of the cars'],
+  skip: ['SKIP', 'go to the starting grid, set by the pace of the cars'],
 } as const;
 
 export function createSetupScreen(app: AppApi, startMode: SetupMode): Screen {
@@ -56,10 +57,12 @@ export function createSetupScreen(app: AppApi, startMode: SetupMode): Screen {
   const race: RaceSettings = { ...memory.race, setup: { ...memory.race.setup } };
   let circuitIx = Math.min(memory.circuit, CIRCUITS.length - 1);
   let teamIx = Math.max(0, TEAMS.indexOf(teamOf(race.driver)));
+  let starterIx = 0;
+  let pilotAge = 20;
   const menu = new Menu((k) => app.sfx(k));
 
-  const team = (): Team => TEAMS[teamIx]!;
-  const driverIx = (): number => Math.max(0, team().drivers.findIndex((d) => d.code === race.driver));
+  const team = (): Team => mode === 'season' ? CAREER_STARTER_TEAMS[starterIx]! : TEAMS[teamIx]!;
+  const driverIx = (): number => Math.max(0, TEAMS[teamIx]!.drivers.findIndex((d) => d.code === race.driver));
 
   const preview = h('img', { class: 'car-preview', alt: 'The car of the team' });
   const carName = h('h3', { class: 'car-name' });
@@ -72,19 +75,29 @@ export function createSetupScreen(app: AppApi, startMode: SetupMode): Screen {
   const trackLinks = h('div', { class: 'race-links-holder' });
   const trackRecords = h('div', { class: 'race-records-holder' });
   const trackCard = h('div', { class: 'race-card' }, trackCanvas, trackName, trackInfo, trackRecords, trackLinks);
-  const seasonNote = h('p', { class: 'setup-tip' });
   const saved = app.careerSummary();
-  seasonNote.textContent = `${ROUNDS} Grands Prix a season, from Melbourne to Abu Dhabi, with a drivers' and a constructors' title, and then another season: drivers retire after the season in which they are ${RETIRE_AGE} and new ones come up, contracts end and drivers change team, and the teams build new cars.${saved ? ' Starting a career replaces the one you have saved.' : ''}`;
+  const seasonNote = h('p', { class: 'setup-tip' }, `Create a pilot and start with a team from the back of the grid. Race for both titles across ${ROUNDS} Grands Prix a season and earn offers from other teams.${saved ? ' Starting a career replaces the one you have saved.' : ''}`);
+  const nameInput = h('input', { id: 'career-pilot-name', class: 'pilot-name', type: 'text', value: 'Rookie', maxlength: PILOT_NAME_LIMIT, autocomplete: 'off', enterkeyhint: 'done' });
+  const nameRow = h('div', { class: 'row' }, h('label', { class: 'row-label', for: nameInput.id }, 'PILOT NAME'), nameInput);
+  nameInput.addEventListener('input', () => nameInput.setCustomValidity(''));
+  nameInput.addEventListener('keydown', (e) => {
+    // Let the browser edit the name instead of interpreting letters and Backspace as game controls.
+    e.stopPropagation();
+    if (e.isComposing || (e.key !== 'Enter' && e.key !== 'Escape')) return;
+    e.preventDefault();
+    nameInput.blur();
+    if (e.key === 'Enter') menu.handle('down');
+  });
 
   const bar = (label: string, value: number): HTMLElement =>
     h('div', { class: 'stat' }, h('span', null, label), h('div', { class: 'bar' }, h('i', { style: `width:${value}%` })));
 
   const driverLine = (d: { number: number; country: string; age: number }): string =>
-    `#${d.number}  ·  ${d.country}  ·  age ${d.age}${mode === 'season' && d.age >= RETIRE_AGE ? '  ·  retires after season 1' : ''}`;
+    `#${d.number}  ·  ${d.country}  ·  age ${d.age}`;
 
   const refreshCar = (): void => {
     const t = team();
-    const d = t.drivers[driverIx()]!;
+    const d = t.drivers[mode === 'season' ? 0 : driverIx()]!;
     preview.src = carPreviewUrl(lookOf(t, d), 360, TYRES[race.setup.tyre].color);
     carName.textContent = t.name;
     blurb.textContent = `${t.chassis}  ·  ${t.engine} power unit  ·  ${t.base}`;
@@ -92,7 +105,7 @@ export function createSetupScreen(app: AppApi, startMode: SetupMode): Screen {
     const [speed, accel, grip, tough] = t.ratings;
     append(stats, [bar('SPEED', barOf(speed)), bar('ACCELERATION', barOf(accel)), bar('GRIP', barOf(grip)), bar('TOUGHNESS', barOf(tough))]);
     clear(driverCard);
-    append(driverCard, [
+    if (mode === 'race') append(driverCard, [
       h('img', { src: helmetUrl(t, d, 96), alt: '' }),
       h('div', null, h('b', null, d.name), h('small', null, driverLine(d))),
     ]);
@@ -111,12 +124,14 @@ export function createSetupScreen(app: AppApi, startMode: SetupMode): Screen {
 
   const teamSel: Selector = selector(
     'TEAM',
-    () => [h('strong', null, team().name), h('small', null, `${team().chassis}  ·  ${team().engine} power`)],
+    () => [h('strong', null, team().name), h('small', null, mode === 'season' ? 'offers a seat to new pilots' : `${team().chassis}  ·  ${team().engine} power`)],
     (d) => {
-      // The new team's drivers are in the same order: the same seat of the garage keeps the player.
-      const seat = driverIx();
-      teamIx = wrap(teamIx, d, TEAMS.length);
-      race.driver = team().drivers[seat]!.code;
+      if (mode === 'season') starterIx = wrap(starterIx, d, CAREER_STARTER_TEAMS.length);
+      else {
+        const seat = driverIx();
+        teamIx = wrap(teamIx, d, TEAMS.length);
+        race.driver = team().drivers[seat]!.code;
+      }
       refreshAll();
       app.sfx('move');
     },
@@ -124,12 +139,21 @@ export function createSetupScreen(app: AppApi, startMode: SetupMode): Screen {
   const driverSel: Selector = selector(
     'DRIVER',
     () => {
-      const d = team().drivers[driverIx()]!;
+      const d = TEAMS[teamIx]!.drivers[driverIx()]!;
       return [h('strong', null, d.name), h('small', null, driverLine(d))];
     },
     (d) => {
       race.driver = team().drivers[wrap(driverIx(), d, 2)]!.code;
       refreshAll();
+      app.sfx('move');
+    },
+  );
+  const ageSel: Selector = selector(
+    'PILOT AGE',
+    () => [h('strong', null, pilotAge), h('small', null, pilotAge >= RETIRE_AGE ? 'retires after the first season' : 'age at the start of the career')],
+    (d) => {
+      pilotAge = MIN_PILOT_AGE + wrap(pilotAge - MIN_PILOT_AGE, d, RETIRE_AGE - MIN_PILOT_AGE + 1);
+      ageSel.refresh();
       app.sfx('move');
     },
   );
@@ -237,8 +261,15 @@ export function createSetupScreen(app: AppApi, startMode: SetupMode): Screen {
   );
 
   const start = (): void => {
+    const name = nameInput.value.trim();
+    if (mode === 'season' && !name) {
+      nameInput.setCustomValidity('Enter a name for your pilot.');
+      nameInput.reportValidity();
+      app.sfx('error');
+      return;
+    }
     app.sfx('select');
-    if (mode === 'season') app.startSeason(race);
+    if (mode === 'season') app.startSeason(race, { name, age: pilotAge, team: team().id });
     else app.startQuickRace(race, circuitIx);
   };
   const startBtn = h('button', { class: 'btn big primary', type: 'button' });
@@ -277,7 +308,15 @@ export function createSetupScreen(app: AppApi, startMode: SetupMode): Screen {
   menu.add({ el: modeSel.el, ...arrows(modeSel) });
   menu.select(1, false);
   menu.add({ el: teamSel.el, ...arrows(teamSel) });
-  menu.add({ el: driverSel.el, ...arrows(driverSel) });
+  const driverItem = menu.add({ el: driverSel.el, ...arrows(driverSel) });
+  const nameItem = menu.add({
+    el: nameRow,
+    onActivate: () => nameInput.focus(),
+    onFocus: (focused) => { if (!focused) nameInput.blur(); },
+    activateOnClick: false,
+  });
+  const ageItem = menu.add({ el: ageSel.el, ...arrows(ageSel) });
+  nameInput.addEventListener('focus', () => menu.select(menu.items.indexOf(nameItem), false));
   /** The row that only matters in a quick race. */
   const circuitItem = menu.add({ el: circuitSel.el, ...arrows(circuitSel) });
   menu.add({ el: lapsSel.el, ...arrows(lapsSel) });
@@ -298,11 +337,18 @@ export function createSetupScreen(app: AppApi, startMode: SetupMode): Screen {
     heading.textContent = TITLE[mode];
     startBtn.textContent = START[mode];
     const quick = mode === 'race';
-    circuitItem.disabled = !quick;
-    circuitSel.el.style.display = quick ? '' : 'none';
+    for (const item of [driverItem, circuitItem]) {
+      item.disabled = !quick;
+      item.el.style.display = quick ? '' : 'none';
+    }
+    for (const item of [nameItem, ageItem]) {
+      item.disabled = quick;
+      item.el.style.display = quick ? 'none' : '';
+    }
     trackCard.style.display = quick ? '' : 'none';
+    driverCard.style.display = quick ? '' : 'none';
     seasonNote.style.display = quick ? 'none' : '';
-    for (const sel of [modeSel, teamSel, driverSel, circuitSel, lapsSel, qualiSel, diffSel, timeSel, weatherSel, tyreSel, wingSel, springSel, fuelSel]) sel.refresh();
+    for (const sel of [modeSel, teamSel, driverSel, ageSel, circuitSel, lapsSel, qualiSel, diffSel, timeSel, weatherSel, tyreSel, wingSel, springSel, fuelSel]) sel.refresh();
     refreshCar();
     if (quick) refreshTrack();
   };
@@ -325,6 +371,8 @@ export function createSetupScreen(app: AppApi, startMode: SetupMode): Screen {
           modeSel.el,
           teamSel.el,
           driverSel.el,
+          nameRow,
+          ageSel.el,
           circuitSel.el,
           lapsSel.el,
           qualiSel.el,
@@ -338,7 +386,7 @@ export function createSetupScreen(app: AppApi, startMode: SetupMode): Screen {
           h('div', { class: 'actions' }, startBtn, backBtn),
         ),
       ),
-      h('p', { class: 'hint kbd' }, '↑ ↓ select   ·   ← → change   ·   ENTER confirm'),
+      h('p', { class: 'hint kbd' }, '↑ ↓ select   ·   ← → change   ·   ENTER edit or confirm'),
     ),
   );
 
