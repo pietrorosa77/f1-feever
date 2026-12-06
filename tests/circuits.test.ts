@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { CALENDAR, CIRCUITS } from '../src/game/calendar';
-import { CAR_MODEL, PACE, ROAD_WIDTH } from '../src/game/data';
+import { CAR_MODEL, PACE, ROAD_CARS } from '../src/game/data';
 import { MIN_SHOULDER, PIT_SHOULDER, buildCircuit, findCrossing } from '../src/game/circuit';
 import { TEAMS } from '../src/game/roster';
 import { TrackLocation, TrackPoint } from '../src/game/track';
@@ -12,10 +12,32 @@ describe('the 26 circuits', () => {
     expect(CIRCUITS.slice(23).map((e) => e.venue)).toEqual(['Sakhir', 'Jeddah', 'Imola']);
     expect(new Set(CIRCUITS.map((e) => e.id)).size).toBe(26);
   });
+});
 
-  it('builds a valid extra wide road on every circuit: the one width there is', () => {
+describe.each([...new Set([ROAD_CARS, 8.4, 10, 12])])('circuit geometry at %s car widths', (carWidths) => {
+  const roadWidth = carWidths * CAR_MODEL.width;
+  let build = buildCircuit;
+
+  beforeAll(async () => {
+    if (carWidths === ROAD_CARS) return;
+    // Load a fresh builder so its circuit cache cannot return a track built at another width.
+    vi.resetModules();
+    vi.doMock(import('../src/game/data'), async (original) => ({
+      ...await original(),
+      ROAD_WIDTH: roadWidth,
+    }));
+    ({ buildCircuit: build } = await import('../src/game/circuit'));
+  });
+
+  afterAll(() => {
+    if (carWidths === ROAD_CARS) return;
+    vi.doUnmock('../src/game/data');
+    vi.resetModules();
+  });
+
+  it('builds a valid road at the requested base width on every circuit', () => {
     for (const event of CIRCUITS) {
-      const t = buildCircuit(event);
+      const t = build(event);
       const label = event.venue;
       expect(t.length, label).toBeGreaterThan(18000 * PACE);
       expect(t.length, label).toBeLessThan(33000 * PACE);
@@ -31,14 +53,14 @@ describe('the 26 circuits', () => {
       }
       expect(faults, label).toEqual([]);
       // The wide sections reach the configured road width without growing far beyond it.
-      expect(widest * 2, label).toBeGreaterThan(ROAD_WIDTH * 0.95);
-      expect(widest * 2, label).toBeLessThan(ROAD_WIDTH * 1.2);
+      expect(widest * 2, label).toBeGreaterThan(roadWidth * 0.95);
+      expect(widest * 2, label).toBeLessThan(roadWidth * 1.2);
     }
   });
 
   it('never crosses itself except at the Suzuka bridge, and keeps every road clear of the others', () => {
     for (const event of CIRCUITS) {
-      const t = buildCircuit(event);
+      const t = build(event);
       const pts = Array.from({ length: t.n }, (_, i) => ({ x: t.x[i]!, y: t.y[i]! }));
       const crossing = findCrossing(pts);
       expect(crossing !== null, event.venue).toBe(event.id === 'jp-1962');
@@ -63,7 +85,7 @@ describe('the 26 circuits', () => {
   it('puts all 22 cars on the road on a straight grid, with a pit lane beside the start straight', () => {
     const loc = new TrackLocation();
     for (const event of CIRCUITS) {
-      const t = buildCircuit(event);
+      const t = build(event);
       const label = event.venue;
       for (let k = 0; k < 22; k++) {
         const g = t.gridSlot(k);
@@ -83,7 +105,8 @@ describe('the 26 circuits', () => {
       }
       expect(worst, `${label} curvature behind the line`).toBeLessThan(1 / 190);
       const pit = t.pit!;
-      expect(pit.boxes).toHaveLength(TEAMS.length);
+      expect(pit.boxes, label).toHaveLength(TEAMS.length);
+      expect(pit.bays, label).toHaveLength(TEAMS.length * 2);
       // The lane runs along the start straight and ends past the line, so that a lap that starts in the pits has a line to come to.
       expect(pit.entry, label).toBeLessThan(0);
       expect(pit.exit, label).toBeGreaterThan(0);
@@ -101,35 +124,32 @@ describe('the 26 circuits', () => {
       expect(pit.boxes[1]! - pit.boxes[0]!, label).toBeGreaterThanOrEqual(pit.bayWidth * 2);
       expect(pit.boxes[0]! - pit.bayWidth, label).toBeGreaterThan(pit.entry);
       expect(pit.boxes.at(-1)! + pit.bayWidth + 80, label).toBeLessThan(pit.exit);
-      // Where the cars really stand, the lane is shorter than the road on the inside of a bend: even there the boxes and the bays are
-      // clear of one another (the road is wide, so the lane is far from the middle of a bend).
-      const pit0 = new TrackPoint();
-      const pit1 = new TrackPoint();
-      const spot = (u: number, off: number, out: TrackPoint): TrackPoint => {
-        t.pointAt(((u % t.length) + t.length) % t.length, out);
-        const d = pit.side * (out.hw + off);
-        out.x += out.nx * d;
-        out.y += out.ny * d;
-        return out;
-      };
-      for (let k = 1; k < pit.boxes.length; k++) {
-        const a = spot(pit.boxes[k - 1]!, pit.boxOffset, pit0);
-        const ax = a.x;
-        const ay = a.y;
-        const b = spot(pit.boxes[k]!, pit.boxOffset, pit1);
-        expect(Math.hypot(b.x - ax, b.y - ay), `${label} box ${k}`).toBeGreaterThan(CAR_MODEL.length + 8);
-      }
-      for (let k = 1; k < pit.bays.length; k++) {
-        const a = spot(pit.bays[k - 1]!, pit.bayOffset, pit0);
-        const ax = a.x;
-        const ay = a.y;
-        const b = spot(pit.bays[k]!, pit.bayOffset, pit1);
-        expect(Math.hypot(b.x - ax, b.y - ay), `${label} bay ${k}`).toBeGreaterThan(CAR_MODEL.width + 4);
-      }
-      // The barrier on the pit side lets the bays in, all along the lane.
       const pt = new TrackPoint();
-      for (let u = pit.entry; u <= pit.exit; u += 20) {
-        t.pointAt(((u % t.length) + t.length) % t.length, pt);
+      // Measure where the cars actually stand, not along the centreline: the inside of a bend can squeeze the pits.
+      const checkClearance = (stations: readonly number[], offset: number, minimum: number, kind: string): void => {
+        const spots = stations.map((u) => {
+          t.pointAt(u, pt);
+          const d = pit.side * (pt.hw + offset);
+          return { x: pt.x + pt.nx * d, y: pt.y + pt.ny * d };
+        });
+        for (let i = 0; i < spots.length; i++) {
+          const a = spots[i]!;
+          for (let j = i + 1; j < spots.length; j++) {
+            const b = spots[j]!;
+            expect(Math.hypot(b.x - a.x, b.y - a.y), `${label} ${kind} ${i + 1} and ${j + 1}`).toBeGreaterThan(minimum);
+          }
+        }
+      };
+      checkClearance(pit.boxes, pit.boxOffset, CAR_MODEL.length + 8, 'boxes');
+      checkClearance(pit.bays, pit.bayOffset, CAR_MODEL.width + 4, 'bays');
+      // The shoulder is interpolated between samples, so check each sample in the lane and both exact endpoints.
+      const stations = [pit.entry, pit.exit];
+      for (const s of t.s) {
+        const u = s > t.length / 2 ? s - t.length : s;
+        if (u > pit.entry && u < pit.exit) stations.push(u);
+      }
+      for (const u of stations) {
+        t.pointAt(u, pt);
         const room = pit.side === 1 ? pt.shL : pt.shR;
         expect(room, `${label} pit room at ${u}`).toBeGreaterThanOrEqual(pit.bayOffset + pit.bayDepth / 2);
       }
@@ -139,7 +159,7 @@ describe('the 26 circuits', () => {
 
   it('dresses every circuit with grandstands, clear of the road, and the main one across from the pits', () => {
     for (const event of CIRCUITS) {
-      const t = buildCircuit(event);
+      const t = build(event);
       const stands = t.scenery.filter((s) => s.kind === 'stand');
       expect(stands.length, event.venue).toBeGreaterThanOrEqual(3);
       for (const s of stands) expect(t.clearance(s.x, s.y), event.venue).toBeGreaterThan(30);

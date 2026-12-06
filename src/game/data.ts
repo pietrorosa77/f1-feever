@@ -186,7 +186,7 @@ export const THEMES: Record<ThemeId, Theme> = {
 /**
  * The base road width for every circuit, in car widths. Tight bends and nearby sections can leave less room.
  */
-export const ROAD_CARS = 12;
+export const ROAD_CARS = 10;
 /** The width of a road in units. */
 export const ROAD_WIDTH = ROAD_CARS * CAR_MODEL.width;
 
