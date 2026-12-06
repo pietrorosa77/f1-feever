@@ -187,7 +187,7 @@ export const THEMES: Record<ThemeId, Theme> = {
  * How wide the road is, in car widths: a motorway of a track, room for eight cars abreast and some (it was five and a half, and was
  * made half as wide again). There is only this one.
  */
-export const ROAD_CARS = 5.6 * 1.5;
+export const ROAD_CARS = 12;
 /** The width of a road in units. */
 export const ROAD_WIDTH = ROAD_CARS * CAR_MODEL.width;
 
