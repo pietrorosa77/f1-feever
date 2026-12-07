@@ -4,7 +4,7 @@ import { ROUNDS, decodeSeason, driverStandings, newSeason, nextRound, recordRoun
 import { completeOffseason, newCareer } from '../src/game/career';
 import { POINTS_TABLE, SHOWER } from '../src/game/data';
 import { GRID, TEAMS, applyRoster, entryFor, resetRoster } from '../src/game/roster';
-import { DEFAULT_RACE, cleanRace, conditionsFor, gridOrder } from '../src/game/session';
+import { DEFAULT_RACE, cleanRace, conditionsFor, gridOrder, roundSeed } from '../src/game/session';
 
 const codes = GRID.map((e) => e.driver.code);
 const roundOf = (first: string) => ({ order: [first, ...codes.filter((c) => c !== first)], fastest: first, weather: 'dry' as const, night: false });
@@ -35,20 +35,30 @@ describe('the conditions of a race', () => {
     const spa = CIRCUITS.find((e) => e.code === 'SPA')!;
     expect(conditionsFor(spa, { time: 'auto', weather: 'auto' }, 5)).toEqual(conditionsFor(spa, { time: 'auto', weather: 'auto' }, 5));
     expect(conditionsFor(spa, { time: 'night', weather: 'rain' }, 5)).toEqual({ night: true, weather: 'rain', shower: null });
-    let wet = 0;
-    for (let seed = 0; seed < 400; seed++) if (conditionsFor(spa, { time: 'auto', weather: 'auto' }, seed).weather === 'rain') wet++;
-    expect(wet / 400).toBeGreaterThan(0.14);
-    expect(wet / 400).toBeLessThan(0.24);
   });
 
-  it('gives a dry race that was left to chance a shower now and then, in the middle of it: not likely, and never to a race set to dry or to rain', () => {
+  it('keeps rain to about one or two rounds per AUTO career season, including mid-race showers', () => {
+    const seasons = 600;
+    let rainy = 0;
+    for (let seed = 0; seed < seasons; seed++) {
+      CALENDAR.forEach((event, round) => {
+        const { weather, shower } = conditionsFor(event, DEFAULT_RACE, roundSeed(seed, round));
+        if (weather === 'rain' || shower !== null) rainy++;
+      });
+    }
+    expect(rainy / seasons).toBeGreaterThan(1);
+    expect(rainy / seasons).toBeLessThan(2);
+  });
+
+  it('keeps wet starts and showers occasional in AUTO, and honours manually chosen weather', () => {
     const spa = CIRCUITS.find((e) => e.code === 'SPA')!;
     const yas = CIRCUITS.find((e) => e.code === 'YAS')!;
-    const share = (e: typeof spa): number => {
+    const sample = (event: typeof spa) => {
+      const races = 3000;
       let dry = 0;
       let showers = 0;
-      for (let seed = 0; seed < 3000; seed++) {
-        const c = conditionsFor(e, { time: 'auto', weather: 'auto' }, seed);
+      for (let seed = 0; seed < races; seed++) {
+        const c = conditionsFor(event, DEFAULT_RACE, seed);
         if (c.weather !== 'dry') {
           expect(c.shower, 'a race that starts in the rain has no shower to come').toBeNull();
           continue;
@@ -58,17 +68,18 @@ describe('the conditions of a race', () => {
         showers++;
         expect(c.shower).toBeGreaterThanOrEqual(SHOWER.from);
         expect(c.shower).toBeLessThanOrEqual(SHOWER.to);
-        expect(conditionsFor(e, { time: 'auto', weather: 'auto' }, seed).shower).toBe(c.shower);
+        expect(conditionsFor(event, DEFAULT_RACE, seed).shower).toBe(c.shower);
       }
-      return showers / dry;
+      return { wet: (races - dry) / races, showers: showers / dry };
     };
-    // Among dry starts, roughly 2% get a shower at Yas Marina and 8% at Spa.
-    const yasShowers = share(yas);
-    const spaShowers = share(spa);
-    expect(yasShowers).toBeGreaterThan(0.01);
-    expect(yasShowers).toBeLessThan(0.04);
-    expect(spaShowers).toBeGreaterThan(0.05);
-    expect(spaShowers).toBeLessThan(0.1);
+    const wetCircuit = sample(spa);
+    const dryCircuit = sample(yas);
+    expect(wetCircuit.wet).toBeGreaterThan(0.05);
+    expect(wetCircuit.wet).toBeLessThan(0.1);
+    expect(wetCircuit.showers).toBeGreaterThan(0.02);
+    expect(wetCircuit.showers).toBeLessThan(0.045);
+    expect(dryCircuit.wet).toBeLessThan(0.01);
+    expect(dryCircuit.showers).toBeLessThan(0.02);
     for (let seed = 0; seed < 500; seed++) {
       expect(conditionsFor(spa, { time: 'auto', weather: 'dry' }, seed)).toMatchObject({ weather: 'dry', shower: null });
       expect(conditionsFor(spa, { time: 'auto', weather: 'rain' }, seed)).toMatchObject({ weather: 'rain', shower: null });

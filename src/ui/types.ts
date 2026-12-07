@@ -87,6 +87,8 @@ export interface AppApi {
   nextRound(): RoundInfo | null;
   /** Changes the setup the championship runs with, from the paddock. */
   setSeasonSetup(setup: Setup): void;
+  /** Saves the career's weather mode and updates the upcoming round's forecast. */
+  setSeasonWeather(weather: RaceSettings['weather']): Conditions;
   /** The record book. */
   records(): RecordBook;
 

@@ -11,6 +11,7 @@ import { Menu } from './menu';
 import { circuitLinks } from './links';
 import { recordLines } from './records';
 import { selector, type Selector } from './selector';
+import { weatherSelector } from './setup';
 import type { AppApi, Screen } from './types';
 
 const wrap = (v: number, dir: number, n: number): number => (((v + dir) % n) + n) % n;
@@ -21,7 +22,8 @@ const wrap = (v: number, dir: number, n: number): number => (((v + dir) % n) + n
  */
 export function createPaddockScreen(app: AppApi): Screen {
   const info = app.nextRound()!;
-  const { event, conditions, round } = info;
+  const { event, round } = info;
+  let { conditions } = info;
   const entry = entryFor(info.settings.driver);
   const setup = { ...info.settings.setup };
   const menu = new Menu((k) => app.sfx(k));
@@ -44,23 +46,28 @@ export function createPaddockScreen(app: AppApi): Screen {
     );
   };
 
+  const weatherPill = h('span', { class: 'pill-tag' });
   const pills = h(
     'div',
     { class: 'forecast' },
-    h('span', { class: `pill-tag${conditions.weather === 'rain' ? ' rain' : ''}` }, conditions.weather === 'rain' ? 'RAIN' : 'DRY'),
+    weatherPill,
     h('span', { class: `pill-tag${conditions.night ? ' night' : ''}` }, conditions.night ? 'NIGHT' : 'DAY'),
     h('span', { class: 'pill-tag' }, `${info.settings.laps} ${info.settings.laps === 1 ? 'LAP' : 'LAPS'}`),
     h('span', { class: 'pill-tag' }, info.settings.qualifying === 'full' ? 'QUALIFYING 5 MIN' : 'GRID BY PACE'),
   );
-  const advice = h(
-    'p',
-    { class: 'setup-tip' },
-    (conditions.weather === 'rain' ? 'The road is wet: only WET tyres grip. A slick is a third slower or worse, and it spins.' : 'A dry road: SOFT grips most, HARD lasts longest, and WET tyres are slow and melt.') +
-      (conditions.weather === 'dry' && info.settings.weather === 'auto' ? ' Keep an eye on the sky: a shower can come.' : '') +
+  const advice = h('p', { class: 'setup-tip' });
+  const refreshForecast = (): void => {
+    const wet = conditions.weather === 'rain';
+    weatherPill.textContent = wet ? 'RAIN' : 'DRY';
+    weatherPill.classList.toggle('rain', wet);
+    advice.textContent =
+      (wet ? 'The road is wet: only WET tyres grip. A slick is a third slower or worse, and it spins.' : 'A dry road: SOFT grips most, HARD lasts longest, and WET tyres are slow and melt.') +
+      (!wet && info.settings.weather === 'auto' ? ' Keep an eye on the sky: a shower can come.' : '') +
       (info.settings.laps >= 2 ? ' A pit stop for tyres is compulsory.' : '') +
       ' There is no refuelling: a lean load is quicker, but run dry and you are out.' +
-      (info.settings.qualifying === 'full' ? ' Qualifying comes first: warm the tyres on the out lap, and the grid is made from the lap times.' : ''),
-  );
+      (info.settings.qualifying === 'full' ? ' Qualifying comes first: warm the tyres on the out lap, and the grid is made from the lap times.' : '');
+  };
+  refreshForecast();
 
   const tyreSel: Selector = selector(
     'START TYRES',
@@ -77,6 +84,12 @@ export function createPaddockScreen(app: AppApi): Screen {
       app.sfx('move');
     },
   );
+  const weatherSel = weatherSelector(() => info.settings.weather, (weather) => {
+    conditions = app.setSeasonWeather(weather);
+    refreshForecast();
+    tyreSel.refresh();
+    app.sfx('move');
+  });
   const wingSel: Selector = selector(
     'WINGS',
     () => [h('strong', null, WING_LEVELS[setup.wing]!), h('small', null, WING_BLURBS[setup.wing]!)],
@@ -126,8 +139,9 @@ export function createPaddockScreen(app: AppApi): Screen {
       app.openStandings();
     },
   });
+  menu.add({ el: weatherSel.el, ...arrows(weatherSel) });
   menu.add({ el: tyreSel.el, ...arrows(tyreSel) });
-  menu.select(1, false);
+  menu.select(2, false);
   menu.add({ el: wingSel.el, ...arrows(wingSel) });
   menu.add({ el: springSel.el, ...arrows(springSel) });
   menu.add({ el: fuelSel.el, ...arrows(fuelSel) });
@@ -165,7 +179,7 @@ export function createPaddockScreen(app: AppApi): Screen {
           preview,
           car,
         ),
-        h('div', { class: 'rows' }, tyreSel.el, wingSel.el, springSel.el, fuelSel.el, h('div', { class: 'actions' }, startBtn, backBtn)),
+        h('div', { class: 'rows' }, weatherSel.el, tyreSel.el, wingSel.el, springSel.el, fuelSel.el, h('div', { class: 'actions' }, startBtn, backBtn)),
       ),
       h('p', { class: 'hint kbd' }, '↑ ↓ select   ·   ← → change   ·   ENTER confirm'),
     ),

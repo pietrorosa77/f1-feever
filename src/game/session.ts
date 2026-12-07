@@ -1,8 +1,7 @@
 import { Rng, hashInts } from '../core/rng';
-import { lerp } from '../core/math';
 import type { AIProfile, CarSetup } from './car';
 import type { Event } from './calendar';
-import { DEFAULT_SETUP, DIFFICULTY_ORDER, LAP_CHOICES, SHOWER, type Difficulty, type Setup, type TyreId, type Weather } from './data';
+import { AUTO_RAIN_SCALE, DEFAULT_SETUP, DIFFICULTY_ORDER, LAP_CHOICES, SHOWER, type Difficulty, type Setup, type TyreId, type Weather } from './data';
 import { Race } from './race';
 import { GRID, entryFor, type Entry } from './roster';
 import type { Track } from './track';
@@ -14,8 +13,9 @@ export interface RaceSettings {
   setup: Setup;
   laps: number;
   difficulty: Difficulty;
-  /** `auto` runs the race as the real one is run (the night races at night, the weather as the circuit's weather goes). */
+  /** `auto` follows the circuit's usual time of day. */
   time: 'auto' | 'day' | 'night';
+  /** `auto` is mostly dry, with occasional rain. The other modes fix the weather. */
   weather: 'auto' | 'dry' | 'rain';
   /** `full`: a qualifying session sets the grid (the player goes out and sets a lap); `skip`: the grid is made from the pace of the cars. */
   qualifying: 'full' | 'skip';
@@ -72,17 +72,13 @@ export interface Conditions {
  */
 export function conditionsFor(event: Event, settings: Pick<RaceSettings, 'time' | 'weather'>, seed: number): Conditions {
   const night = settings.time === 'auto' ? event.night : settings.time === 'night';
-  const rainScale = 0.5;
-  const weather: Weather = settings.weather === 'auto' ? (new Rng(hashInts(seed, 0x7a1)).next() < event.rain * rainScale ? 'rain' : 'dry') : settings.weather;
-  let shower: number | null = null;
-  if (settings.weather === 'auto' && weather === 'dry') {
-    const rng = new Rng(hashInts(seed, 0x5b0e));
-    const chance = rainScale * Math.min(SHOWER.max, SHOWER.chance + SHOWER.perRain * event.rain);
-    const roll = rng.next();
-    const when = rng.next();
-    if (roll < chance) shower = lerp(SHOWER.from, SHOWER.to, when);
-  }
-  return { night, weather, shower };
+  if (settings.weather !== 'auto') return { night, weather: settings.weather, shower: null };
+  if (new Rng(hashInts(seed, 0x7a1)).chance(event.rain * AUTO_RAIN_SCALE)) return { night, weather: 'rain', shower: null };
+
+  const rng = new Rng(hashInts(seed, 0x5b0e));
+  const chance = AUTO_RAIN_SCALE * Math.min(SHOWER.max, SHOWER.chance + SHOWER.perRain * event.rain);
+  const shower = rng.chance(chance) ? rng.range(SHOWER.from, SHOWER.to) : null;
+  return { night, weather: 'dry', shower };
 }
 
 /** The seed of a round of the championship, or of a single race. */

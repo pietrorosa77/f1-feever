@@ -19,7 +19,7 @@ export interface Event {
   theme: ThemeId;
   /** Whether the real race is run under floodlights (and so, by default, here). */
   night: boolean;
-  /** How often it rains there, as a share of the races, for the races whose weather is left to chance. */
+  /** The circuit's base rain probability, before the game's AUTO adjustment. */
   rain: number;
   round: number | null;
   /** The official length of a lap, in kilometres. */

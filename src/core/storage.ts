@@ -2,7 +2,7 @@ import { decodeCareer, newCareer, type Career } from '../game/career';
 import { decodeSeason, type Season } from '../game/championship';
 import { decodeRecords, type RecordBook } from '../game/records';
 import { baseRoster } from '../game/roster';
-import { cleanRace, type RaceSettings } from '../game/session';
+import { DEFAULT_RACE, cleanRace, type RaceSettings } from '../game/session';
 import { DEFAULT_STEER_LEVEL, steerLevel, type SteerLevel, type TouchSetting } from './touch';
 
 const SETTINGS_KEY = 'f1-feever-settings';
@@ -68,7 +68,7 @@ export function saveSettings(settings: Settings): void {
   write(SETTINGS_KEY, settings);
 }
 
-/** What the setup screen offered last time, so that the next game starts from the same choices. */
+/** What the setup screen offered last time, except that a new setup always starts in AUTO weather. */
 export interface SetupMemory {
   race: RaceSettings;
   /** The circuit of the last single race, as an index into the list of circuits. */
@@ -77,11 +77,12 @@ export interface SetupMemory {
 
 export function loadSetup(): SetupMemory {
   const saved = (read(SETUP_KEY) ?? {}) as Partial<SetupMemory>;
-  return { race: cleanRace(saved.race), circuit: typeof saved.circuit === 'number' && Number.isInteger(saved.circuit) && saved.circuit >= 0 ? saved.circuit : 12 };
+  return { race: { ...cleanRace(saved.race), weather: DEFAULT_RACE.weather }, circuit: typeof saved.circuit === 'number' && Number.isInteger(saved.circuit) && saved.circuit >= 0 ? saved.circuit : 12 };
 }
 
 export function saveSetup(memory: SetupMemory): void {
-  write(SETUP_KEY, memory);
+  const { weather, ...race } = memory.race;
+  write(SETUP_KEY, { race, circuit: memory.circuit });
 }
 
 /** The career in the save slot: the grid of its season and what has gone before, and the championship of the season in progress. */

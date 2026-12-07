@@ -484,6 +484,14 @@ export class App implements AppApi {
     this.persist();
   }
 
+  setSeasonWeather(weather: RaceSettings['weather']): Conditions {
+    const season = this.champion;
+    if (!season || seasonOver(season)) throw new Error('No upcoming Grand Prix to set the weather for.');
+    season.settings.weather = weather;
+    this.persist();
+    return this.nextRound()!.conditions;
+  }
+
   /* --------------------------------------------------------------- screens */
 
   private mount(screen: Screen, overlay = false): void {

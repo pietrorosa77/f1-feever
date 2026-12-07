@@ -42,14 +42,29 @@ const TIME_TEXT = {
   night: ['NIGHT', 'every race under the floodlights'],
 } as const;
 const WEATHER_TEXT = {
-  auto: ['AUTO', 'the usual weather of each circuit: some races are wet, and a dry one may get a shower'],
-  dry: ['DRY', 'a dry road at every race, and no rain'],
-  rain: ['RAIN', 'a wet road: only wet tyres grip, a slick is a third slower and spins'],
+  auto: ['AUTO', 'mostly dry, with occasional rain depending on the circuit'],
+  dry: ['DRY', 'always dry, with no showers'],
+  rain: ['RAIN', 'always wet; use wet tyres'],
 } as const;
 const QUALI_TEXT = {
   full: ['FULL SESSION', 'five minutes to set a lap: the grid is made from the times'],
   skip: ['SKIP', 'go to the starting grid, set by the pace of the cars'],
 } as const;
+
+export function weatherSelector(current: () => RaceSettings['weather'], choose: (weather: RaceSettings['weather']) => void): Selector {
+  const row = selector(
+    'WEATHER',
+    () => {
+      const [label, note] = WEATHER_TEXT[current()];
+      return [h('strong', null, label), h('small', null, note)];
+    },
+    (dir) => {
+      choose(WEATHER_CHOICES[wrap(WEATHER_CHOICES.indexOf(current()), dir, WEATHER_CHOICES.length)]!);
+      row.refresh();
+    },
+  );
+  return row;
+}
 
 export function createSetupScreen(app: AppApi, startMode: SetupMode): Screen {
   const memory = loadSetup();
@@ -210,15 +225,10 @@ export function createSetupScreen(app: AppApi, startMode: SetupMode): Screen {
       app.sfx('move');
     },
   );
-  const weatherSel: Selector = selector(
-    'WEATHER',
-    () => [h('strong', null, WEATHER_TEXT[race.weather][0]), h('small', null, WEATHER_TEXT[race.weather][1])],
-    (d) => {
-      race.weather = WEATHER_CHOICES[wrap(WEATHER_CHOICES.indexOf(race.weather), d, WEATHER_CHOICES.length)]!;
-      weatherSel.refresh();
-      app.sfx('move');
-    },
-  );
+  const weatherSel = weatherSelector(() => race.weather, (weather) => {
+    race.weather = weather;
+    app.sfx('move');
+  });
   const tyreSel: Selector = selector(
     'START TYRES',
     () => {

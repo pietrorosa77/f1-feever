@@ -376,6 +376,9 @@ export const DRAFT = {
 
 /* ------------------------------------------------------------------ weather */
 
+/** Scale the circuit's wet-start odds and the dry-start shower odds in AUTO. */
+export const AUTO_RAIN_SCALE = 0.2;
+
 export const WEATHERS: Record<Weather, { name: string; roadGrip: number; offroadGrip: number; brake: number }> = {
   dry: { name: 'DRY', roadGrip: 1, offroadGrip: 1, brake: 1 },
   // A wet road gives a car about a third less grip: it slides wide in the corners, and takes longer to stop.
@@ -383,8 +386,8 @@ export const WEATHERS: Record<Weather, { name: string; roadGrip: number; offroad
 };
 
 /**
- * A shower in the middle of a dry Grand Prix. It is not likely: the chance is `chance` and a share of the chance of rain at the circuit
- * (the most is `max`), it only comes to a race that was left to chance (not one set to dry), and it comes when the leader has done
+ * A shower in the middle of a dry Grand Prix. Before `AUTO_RAIN_SCALE`, the chance is `chance` plus a share of the circuit's rain
+ * chance (capped at `max`). It only comes to a race in AUTO, when the leader has done
  * between `from` and `to` of the distance. The rain builds up over `build` seconds, and the road is soaked `soak` seconds after it
  * begins (the grip goes with it); `wet` is how wet a road has to be to be called wet (the computer drivers stop for wets, the wings
  * stay closed). Once it has begun it does not stop.

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { loadCareer, loadRecords, saveCareer, saveRecords } from '../src/core/storage';
+import { loadCareer, loadRecords, loadSetup, saveCareer, saveRecords, saveSetup } from '../src/core/storage';
 import { completeOffseason, newCareer } from '../src/game/career';
 import { newSeason, recordRound, standingsOf } from '../src/game/championship';
 import { submitLap } from '../src/game/records';
@@ -22,6 +22,16 @@ afterEach(() => {
 });
 
 const roundOf = (codes: string[], first: string) => ({ order: [first, ...codes.filter((c) => c !== first)], fastest: first, weather: 'dry' as const, night: false });
+
+it('opens a new setup in AUTO even when the last setup forced rain', () => {
+  const previous = { circuit: 2, race: { ...DEFAULT_RACE, laps: 5, weather: 'rain' as const } };
+  store.set('f1-feever-setup', JSON.stringify(previous));
+  const expected = { ...previous, race: { ...previous.race, weather: 'auto' } };
+  expect(loadSetup()).toEqual(expected);
+
+  saveSetup({ ...previous, race: { ...previous.race, weather: 'dry' } });
+  expect(loadSetup()).toEqual(expected);
+});
 
 describe('the saved career', () => {
   it('is nothing at all until one is saved', () => {
@@ -53,7 +63,7 @@ describe('the saved career', () => {
     const career = newCareer({ name: 'Noa Martin', age: 19, team: 'cadillac' }, 12);
     applyRoster(career.teams);
     const result = roundOf(GRID.map((e) => e.driver.code), career.player);
-    const season = recordRound(newSeason({ ...DEFAULT_RACE, driver: career.player }, 13), result);
+    const season = recordRound(newSeason({ ...DEFAULT_RACE, driver: career.player, weather: 'rain' }, 13), result);
     saveCareer({ career, season });
     resetRoster();
     expect(loadCareer()).toEqual({ career, season });
