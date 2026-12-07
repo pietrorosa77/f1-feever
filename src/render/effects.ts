@@ -1,11 +1,11 @@
-import { TAU, clamp, lerp } from '../core/math';
+import { TAU, clamp } from '../core/math';
 import type { Car } from '../game/car';
 import { CAR_SCALE, PACE } from '../game/data';
 import type { Race, RaceEvent } from '../game/race';
 import { SkidTrails, type Trail } from './skidMarks';
 import type { ViewRect } from './trackView';
 
-type Kind = 'smoke' | 'spark' | 'dust' | 'spray' | 'splash' | 'debris' | 'flash' | 'ring' | 'streak';
+type Kind = 'smoke' | 'spark' | 'dust' | 'spray' | 'splash' | 'debris' | 'flash' | 'ring';
 
 interface Particle {
   kind: Kind;
@@ -32,10 +32,6 @@ const S = CAR_SCALE;
 const WAKE_POINTS = 14;
 const WAKE_EVERY = 0.032;
 const WAKE_SPEED = 260 * PACE;
-/** The streaks of air that fly past a car at speed: the most there are at once, the share of the top speed they start at, and what each one is made of. */
-const AIR_LINES = 90;
-const AIR_FROM = 0.34;
-const AIR_STRIDE = 7;
 
 /** A soft round puff of one colour, made once: smoke and spray are drawn from it, which is cheaper than a gradient each and has no hard edge. */
 const puffs = new Map<string, HTMLCanvasElement>();
@@ -67,14 +63,9 @@ export class Effects {
   private readonly skids = new SkidTrails();
   /** The path of the rear wing tips of every car, which the wake behind it is drawn from. */
   private readonly wakes: { pts: Float32Array; count: number; clock: number }[] = [];
-  /** The streaks of air: where each starts, which way and how far it runs, how long it has left and lives in all, and how bright it is. */
-  private readonly air = new Float32Array(AIR_LINES * AIR_STRIDE);
-  private airCount = 0;
-  private airCredit = 0;
 
   clear(): void {
     this.count = 0;
-    this.airCount = 0;
     this.skids.clear();
     for (const w of this.wakes) w.count = 0;
   }
@@ -137,9 +128,13 @@ export class Effects {
         this.spawn('ring', e.x, e.y, 0, 0, 0.6, 14 * S, 120 * S, '#ffffff', 0.8);
         break;
       case 'out': {
-        // A car that cannot go on: a burst of sparks, a cloud of dust and the pieces of the break; an empty tank is only a puff of steam.
         if (e.reason === 'fuel') {
           for (let i = 0; i < 5; i++) this.spawn('smoke', e.x + rnd(-20, 20), e.y + rnd(-20, 20), rnd(-20, 20), rnd(-20, 20), rnd(0.8, 1.4), 5 * S, 14 * S, '#e4e8ee', 0.45);
+          break;
+        }
+        if (e.reason === 'engine') {
+          this.spawn('flash', e.x, e.y, 0, 0, 0.2, 10 * S, 95 * S, '#ff9a42', 0.9);
+          for (let i = 0; i < 10; i++) this.spawn('smoke', e.x + rnd(-16, 16), e.y + rnd(-16, 16), rnd(-60, 60), rnd(-60, 60), rnd(0.9, 1.6), 6 * S, 22 * S, '#333238', 0.75);
           break;
         }
         for (let i = 0; i < 26; i++) {
@@ -250,15 +245,6 @@ export class Effects {
       this.spawn('smoke', car.x + rnd(-half, half) * 0.6, car.y + rnd(-half, half) * 0.6, rnd(-30, 30), rnd(-30, 30), rnd(0.5, 1), 6 * S, 18 * S, rain ? '#cdd9e6' : '#d8d8de', 0.5);
     }
 
-    // The air rushing past a car in the slipstream of the one ahead: streaks along its flanks, going the other way.
-    if (car.draft > 0.3 && car.speed > 200 * PACE && Math.random() < dt * 46 * car.draft) {
-      const along = rnd(-0.2, 0.55) * car.spec.length;
-      const side = (Math.random() < 0.5 ? -1 : 1) * rnd(0.7, 1.5) * car.spec.width * 0.5;
-      const px = car.x + c * along - s * side;
-      const py = car.y + s * along + c * side;
-      this.spawn('streak', px, py, -c * car.speed * 0.9, -s * car.speed * 0.9, rnd(0.14, 0.26), 2, 0, '#bfe6ff', 0.5);
-    }
-
     // The spray a car throws up in the rain, from behind its wheels: a cloud that hangs where the car has been.
     if (rain && car.speed > 120 * PACE && !car.offroad && car.pitStage === 'none') {
       const rate = dt * (22 + 46 * clamp(car.speed / (520 * PACE), 0, 1));
@@ -281,10 +267,12 @@ export class Effects {
     }
     // A car that cannot go on smokes from the break (more at first, then a thin trail from the wreck), and a car with a wheel missing
     // or the steering gone throws sparks while it scrapes to a stop.
-    if (car.out === 'wheel' || car.out === 'steering') {
+    if (car.out === 'wheel' || car.out === 'steering' || car.out === 'engine') {
       if (Math.random() < dt * (car.speed > 40 * PACE ? 60 : 24)) {
         const g = 24 + 8 * Math.floor(rnd(0, 4));
-        this.spawn('smoke', car.x + rnd(-1, 1) * half * 0.5, car.y + rnd(-1, 1) * half * 0.5, rnd(-18, 18), rnd(-18, 18), rnd(0.9, 1.6), 6 * S, 16 * S, `rgb(${g},${g},${g})`, 0.7);
+        const x = car.out === 'engine' ? rx : car.x;
+        const y = car.out === 'engine' ? ry : car.y;
+        this.spawn('smoke', x + rnd(-1, 1) * half * 0.5, y + rnd(-1, 1) * half * 0.5, rnd(-18, 18), rnd(-18, 18), rnd(0.9, 1.6), 6 * S, 16 * S, `rgb(${g},${g},${g})`, 0.7);
       }
       if (car.out === 'wheel' && car.lostWheel >= 0 && car.speed > 30 * PACE && Math.random() < dt * 70) {
         const axle = car.lostWheel < 2 ? 1 : -1;
@@ -326,50 +314,6 @@ export class Effects {
     p[1] = y + c * tip;
     p[2] = x + s * tip;
     p[3] = y - c * tip;
-  }
-
-  /**
-   * The air at speed: thin streaks that appear in the view of a fast car and stay where they are in the world, long in the way the car
-   * goes, so that the ground seems to rush by the faster it does. Made only for the car being followed, and only above a third of its
-   * top speed: the closer to it, the more of them there are.
-   */
-  emitAir(dt: number, car: Car, view: ViewRect): void {
-    const air = this.air;
-    for (let i = this.airCount - 1; i >= 0; i--) {
-      const o = i * AIR_STRIDE;
-      air[o + 4] = air[o + 4]! - dt;
-      if (air[o + 4]! > 0) continue;
-      this.airCount--;
-      const last = this.airCount * AIR_STRIDE;
-      for (let k = 0; k < AIR_STRIDE; k++) air[o + k] = air[last + k]!;
-    }
-    const speed = car.speed;
-    const amount = clamp((speed / car.base.topSpeed - AIR_FROM) / (1 - AIR_FROM), 0, 1);
-    if (amount <= 0 || car.pitStage !== 'none' || car.spin > 0) {
-      this.airCredit = 0;
-      return;
-    }
-    const dx = car.vx / speed;
-    const dy = car.vy / speed;
-    this.airCredit = Math.min(this.airCredit + dt * (16 + 110 * amount * amount), 3);
-    while (this.airCredit >= 1) {
-      this.airCredit -= 1;
-      if (this.airCount >= AIR_LINES) break;
-      const x = lerp(view.x0, view.x1, Math.random());
-      const y = lerp(view.y0, view.y1, Math.random());
-      // Not on top of the car, where it would only hide it.
-      if (Math.hypot(x - car.x, y - car.y) < car.spec.length * 1.2) continue;
-      const len = speed * rnd(0.05, 0.1);
-      const life = rnd(0.28, 0.55);
-      const o = this.airCount++ * AIR_STRIDE;
-      air[o] = x;
-      air[o + 1] = y;
-      air[o + 2] = dx * len;
-      air[o + 3] = dy * len;
-      air[o + 4] = life;
-      air[o + 5] = life;
-      air[o + 6] = (0.1 + 0.2 * Math.random()) * (0.45 + 0.55 * amount);
-    }
   }
 
   /** Drops landing on the road in view: little rings that open and fade. */
@@ -462,48 +406,12 @@ export class Effects {
           ctx.stroke();
           break;
         }
-        case 'streak': {
-          ctx.globalAlpha = p.alpha * Math.min(1, p.life * 8) * (1 - t * 0.5);
-          ctx.strokeStyle = p.color;
-          ctx.lineWidth = p.size;
-          ctx.beginPath();
-          ctx.moveTo(p.x, p.y);
-          ctx.lineTo(p.x + p.vx * 0.075, p.y + p.vy * 0.075);
-          ctx.stroke();
-          break;
-        }
         default:
           break;
       }
     }
     ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = 1;
-  }
-
-  /** The streaks of air (see `emitAir`), over the ground and under the cars. `rgb` is their colour, `width` how thick they are in world units. */
-  drawAir(ctx: CanvasRenderingContext2D, view: ViewRect, rgb: string, width: number): void {
-    if (this.airCount === 0) return;
-    const air = this.air;
-    const m = 160;
-    ctx.save();
-    ctx.lineCap = 'round';
-    ctx.lineWidth = width;
-    for (let i = 0; i < this.airCount; i++) {
-      const o = i * AIR_STRIDE;
-      const x = air[o]!;
-      const y = air[o + 1]!;
-      if (x < view.x0 - m || x > view.x1 + m || y < view.y0 - m || y > view.y1 + m) continue;
-      const life = air[o + 4]!;
-      const max = air[o + 5]!;
-      // In and out quickly, so a streak is never seen to pop.
-      const fade = Math.min(1, life / 0.12, (max - life) / 0.08 + 0.05);
-      ctx.strokeStyle = `rgba(${rgb},${(air[o + 6]! * fade).toFixed(3)})`;
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo(x + air[o + 2]!, y + air[o + 3]!);
-      ctx.stroke();
-    }
-    ctx.restore();
   }
 
   /**

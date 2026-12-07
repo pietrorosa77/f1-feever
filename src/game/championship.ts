@@ -1,7 +1,8 @@
+import { Rng, hashInts } from '../core/rng';
 import { CALENDAR } from './calendar';
 import type { Standings } from './career';
-import type { Weather } from './data';
-import { POINTS_TABLE } from './data';
+import { ENGINE_FAILURE, POINTS_TABLE, type Weather } from './data';
+import type { EngineFailurePlan } from './race';
 import { cleanRace, type RaceSettings } from './session';
 import { GRID, TEAMS, teamOf, type Team } from './roster';
 
@@ -13,7 +14,7 @@ export interface RoundRecord {
   fastest: string;
   weather: Weather;
   night: boolean;
-  /** The drivers who did not finish (a wheel torn off, the steering broken, no fuel): they are at the back of the order, and score nothing. */
+  /** The drivers who retired: they are at the back of the order and score nothing. */
   out?: string[];
 }
 
@@ -26,6 +27,17 @@ export interface Season {
 }
 
 export const ROUNDS = CALENDAR.length;
+
+/**
+ * One roll for the entire season, with at most one affected round and one affected driver.
+ * Quick Race instead uses its own seed and the same average chance per round.
+ */
+export function engineFailureFor(seed: number, round: number | null): EngineFailurePlan | null {
+  const rng = new Rng(hashInts(seed, 0xe661));
+  const chance = round === null ? ENGINE_FAILURE.seasonChance / ROUNDS : ENGINE_FAILURE.seasonChance;
+  if (!rng.chance(chance) || (round !== null && round !== rng.int(0, ROUNDS - 1))) return null;
+  return { car: rng.pick(GRID).slot, at: rng.range(ENGINE_FAILURE.from, ENGINE_FAILURE.to) };
+}
 
 export function newSeason(settings: RaceSettings, seed: number): Season {
   return { version: SEASON_VERSION, seed, settings: { ...settings, setup: { ...settings.setup } }, rounds: [] };

@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import { buildCircuit } from '../src/game/circuit';
 import type { Car, OutReason } from '../src/game/car';
 import { BREAK, FUEL, PACE } from '../src/game/data';
 import type { RaceEvent } from '../src/game/race';
-import { DEFAULT_RACE } from '../src/game/session';
+import { entryFor } from '../src/game/roster';
+import { DEFAULT_RACE, createRace } from '../src/game/session';
 import { TrackPoint } from '../src/game/track';
-import { alone, drive, makeRace, makeSession, run } from './helpers';
+import { alone, drive, event, makeRace, makeSession, run } from './helpers';
 
 /** What a test reaches for in the race that the game does not: a knock and a breakdown are put where the test wants them. */
 interface Inside {
@@ -142,6 +144,39 @@ describe('a crash', () => {
     inside(race).knock(car, BREAK.car.from * 0.99, BREAK.car, car.x + 40, car.y);
     inside(race).knock(car, BREAK.wall.from * 0.99, BREAK.wall, car.x + 40, car.y);
     expect(car.out).toBeNull();
+  });
+});
+
+describe('a mechanical failure', () => {
+  it.each(['player', 'rival'] as const)('retires the selected %s when their engine fails', (driver) => {
+    const settings = { ...DEFAULT_RACE, driver: driver === 'player' ? 'LEC' : 'NOR' };
+    const track = buildCircuit(event('MNZ'));
+    const carIndex = entryFor('LEC').slot;
+    const at = 0.15;
+    const race = createRace(track, settings, { night: false, weather: 'dry', shower: null }, 7, {
+      engineFailure: { car: carIndex, at },
+      spills: false,
+    });
+    const car = race.cars[carIndex]!;
+    const progress: number[] = [];
+    race.onEvent = (e) => {
+      if (e.type === 'out' && e.reason === 'engine') {
+        expect(e.car).toBe(carIndex);
+        progress.push(car.progress / race.distance);
+      }
+    };
+    const steer = () => drive(race);
+    run(race, 12, steer);
+    expect(car.out).toBeNull();
+    run(race, 70, steer);
+    expect(progress).toHaveLength(1);
+    expect(progress[0]).toBeGreaterThanOrEqual(at);
+    expect(progress[0]).toBeLessThan(at + 0.01);
+    expect(race.results().find((r) => r.car === carIndex)).toMatchObject({ out: 'engine', finished: false });
+    expect(car.fuel).toBeGreaterThan(0);
+    expect(car.lostWheel).toBe(-1);
+    expect(car.gone).toBe(true);
+    expect(race.humansDone).toBe(driver === 'player');
   });
 });
 

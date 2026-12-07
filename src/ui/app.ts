@@ -10,9 +10,9 @@ import { TouchInput, touchLayout, touchWanted, type TapButton, type TouchLayout 
 import { CALENDAR, CIRCUITS, type Event } from '../game/calendar';
 import { buildCircuit } from '../game/circuit';
 import { completeOffseason, newCareer, planOffseason, playerSeat, type Career, type CareerPilot, type Choice, type Plan, type Report, type Standings } from '../game/career';
-import { newSeason, nextRound as seasonRound, recordRound, seasonOver, standingsOf, type Season } from '../game/championship';
+import { engineFailureFor, newSeason, nextRound as seasonRound, recordRound, seasonOver, standingsOf, type Season } from '../game/championship';
 import type { Setup, TyreId } from '../game/data';
-import type { Race } from '../game/race';
+import type { EngineFailurePlan, Race } from '../game/race';
 import { recordOf, submitLap, type RecordBook, type RecordKind } from '../game/records';
 import { GRID, TEAMS, applyRoster, resetRoster } from '../game/roster';
 import { DEFAULT_RACE, conditionsFor, createQualifying, createRace, gridOrder, roundSeed, type Conditions, type RaceSettings } from '../game/session';
@@ -46,6 +46,7 @@ interface Current {
   settings: RaceSettings;
   conditions: Conditions;
   seed: number;
+  engineFailure: EngineFailurePlan | null;
   /** The round of the championship (from 0), or null in a quick race. */
   round: number | null;
   /** The index of the circuit of a quick race. */
@@ -618,6 +619,7 @@ export class App implements AppApi {
       settings: { ...info.settings, setup: { ...info.settings.setup } },
       conditions: info.conditions,
       seed: roundSeed(this.champion.seed, info.round),
+      engineFailure: engineFailureFor(this.champion.seed, info.round),
       round: info.round,
       circuit: -1,
       grid: null,
@@ -633,7 +635,10 @@ export class App implements AppApi {
     this.champion = null;
     this.career_ = null;
     this.winterState = null;
-    this.current = { event, settings: { ...settings, setup: { ...settings.setup } }, conditions: this.conditions(event, settings, seed), seed, round: null, circuit, grid: null };
+    this.current = {
+      event, settings: { ...settings, setup: { ...settings.setup } }, conditions: this.conditions(event, settings, seed), seed,
+      engineFailure: engineFailureFor(seed, null), round: null, circuit, grid: null,
+    };
     this.prepareRace();
   }
 
@@ -686,7 +691,7 @@ export class App implements AppApi {
     const session = c.settings.qualifying === 'full' && !c.grid;
     const race = session
       ? createQualifying(track, c.settings, c.conditions, c.seed, { assist: this.cfg.aids })
-      : createRace(track, c.settings, c.conditions, c.seed, { assist: this.cfg.aids, grid: c.grid ?? undefined });
+      : createRace(track, c.settings, c.conditions, c.seed, { assist: this.cfg.aids, grid: c.grid ?? undefined, engineFailure: c.engineFailure });
     this.night = c.conditions.night;
     const kind: RecordKind = session ? 'quali' : 'race';
     this.view = new RaceView(race, {

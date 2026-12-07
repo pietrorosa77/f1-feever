@@ -1,9 +1,8 @@
 import type { Action } from '../core/input';
-import type { OutReason } from '../game/car';
 import { ROUNDS, driverStandings, nextRound, seasonOver, teamStandings, type Season } from '../game/championship';
 import { pointsFor } from '../game/data';
 import { FIRST_YEAR, GRID, RETIRE_AGE, entryFor, teamOf } from '../game/roster';
-import { formatLap, formatTime } from '../render/hud';
+import { WHY_OUT, formatLap, formatTime } from '../render/hud';
 import { h } from './dom';
 import { Menu } from './menu';
 import { holderText } from './records';
@@ -41,13 +40,6 @@ function standingsBlock(season: Season, mine: string, showGain: boolean, onMove:
   draw();
   return { el: h('div', { class: 'table-wrap' }, sel.el, holder), sel };
 }
-
-/** Why a car did not finish a race, for the tables and the notes. */
-export const WHY_OUT: Record<OutReason, { tag: string; long: string }> = {
-  wheel: { tag: 'WHEEL OFF', long: 'a wheel was torn off in a crash' },
-  steering: { tag: 'STEERING', long: 'the steering was broken in a crash' },
-  fuel: { tag: 'NO FUEL', long: 'the tank ran dry' },
-};
 
 export function createResultsScreen(app: AppApi, data: ResultsData): Screen {
   const { results, laps, season, event, conditions, record } = data;

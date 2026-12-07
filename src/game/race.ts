@@ -52,7 +52,7 @@ export type RaceEvent =
   | { type: 'penalty'; car: number; seconds: number }
   /** The chequered flag falls on a qualifying session: whoever has started a timed lap may finish it. */
   | { type: 'flag' }
-  /** A car cannot go on: a wheel was torn off it, its steering broke, or it ran out of fuel. (It is out of the race, or of the session.) */
+  /** A car cannot go on and is out of the race or qualifying session. */
   | { type: 'out'; car: number; reason: OutReason; x: number; y: number }
   /** The sky is darkening over a dry race (`warning`), and then the rain starts (`rain`). */
   | { type: 'weather'; stage: 'warning' | 'rain' };
@@ -83,6 +83,13 @@ export interface HumanDriver {
   assisting: number;
 }
 
+export interface EngineFailurePlan {
+  /** The car's roster index, not its starting position. */
+  car: number;
+  /** The fraction of the race this driver completes before the engine fails. */
+  at: number;
+}
+
 export interface RaceConfig {
   track: Track;
   laps: number;
@@ -94,6 +101,7 @@ export interface RaceConfig {
   weather: Weather;
   /** The share of the distance of the race (from 0 to 1) at which a shower begins, in a race that starts dry; or null for none. */
   shower?: number | null;
+  engineFailure?: EngineFailurePlan | null;
   /** Driving aid for the human: brake automatically before a corner that would be taken too fast. */
   assist?: boolean;
   /** `qualifying`: a timed session that starts with every car in its box in the pit lane, instead of a race from the grid. */
@@ -113,7 +121,7 @@ export interface RaceResultEntry {
   position: number;
   grid: number;
   finished: boolean;
-  /** Why the car did not finish, if it could not go on (a wheel torn off, the steering broken, no fuel). */
+  /** Why the car did not finish, if it could not go on. */
   out: OutReason | null;
   /** The time of the race, with any penalty added. */
   time: number;
@@ -242,6 +250,7 @@ export class Race {
   private fastest = Infinity;
   private pitCheck = 0;
   private readonly seed: number;
+  private readonly engineFailure: { car: Car; at: number } | null;
 
   constructor(cfg: RaceConfig) {
     this.track = cfg.track;
@@ -279,6 +288,15 @@ export class Race {
         this.humans.push(human);
         this.humanAt[car.index] = human;
       }
+    }
+
+    const fault = this.kind === 'race' ? cfg.engineFailure : null;
+    if (fault) {
+      const car = this.cars[fault.car];
+      if (!car || !(fault.at > 0 && fault.at < 1)) throw new Error('Invalid engine failure plan.');
+      this.engineFailure = { car, at: fault.at };
+    } else {
+      this.engineFailure = null;
     }
 
     cfg.grid.forEach((carIndex, slotIndex) => {
@@ -430,7 +448,7 @@ export class Race {
     return this.isOver();
   }
 
-  /** Whether every human is done with the race: finished it, or out of it (a wheel torn off, the steering broken, no fuel). */
+  /** Whether every human has finished or retired. */
   get humansDone(): boolean {
     return this.humans.length > 0 && this.humans.every((h) => h.car.finished || h.car.out !== null);
   }
@@ -463,6 +481,7 @@ export class Race {
     }
     this.collide(dt);
     this.updateTracking();
+    this.updateEngineFailure();
     this.updateDraft(dt);
     this.updateOvertake();
     this.updateTyres(dt);
@@ -649,6 +668,15 @@ export class Race {
     if (car.quali) car.quali.lapStart = -1;
     if (reason === 'wheel') this.hazards.dropWheel(car);
     this.emit({ type: 'out', car: car.index, reason, x: car.x, y: car.y });
+  }
+
+  private updateEngineFailure(): void {
+    const plan = this.engineFailure;
+    if (!plan) return;
+    const { car, at } = plan;
+    if (car.pitStage === 'none' && car.out === null && !car.finished && this.done(car) >= at) {
+      this.breakDown(car, 'engine');
+    }
   }
 
   /** The fuel a car burns this step: by the distance it covers, less with the foot off the throttle and more with the battery deployed. A car with none left is out. */

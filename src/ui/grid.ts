@@ -3,11 +3,11 @@ import type { Event } from '../game/calendar';
 import { TYRES, TYRE_ORDER, type TyreId, type Weather } from '../game/data';
 import type { QualiResultEntry } from '../game/race';
 import { GRID } from '../game/roster';
-import { formatLap } from '../render/hud';
+import { WHY_OUT, formatLap } from '../render/hud';
 import { h } from './dom';
 import { Menu } from './menu';
 import { holderText } from './records';
-import { place, WHY_OUT } from './results';
+import { place } from './results';
 import { selector } from './selector';
 import type { AppApi, RecordNote, Screen } from './types';
 

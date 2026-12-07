@@ -1,6 +1,6 @@
 import { clamp } from '../core/math';
 import type { ControlLabels } from '../core/controls';
-import type { Car } from '../game/car';
+import type { Car, OutReason } from '../game/car';
 import { FUEL, KMH, PACE, STOP_PENALTY, TYRES, TYRE_ORDER, TYRE_TEMP, tempGrip, type TyreId } from '../game/data';
 import type { HazardKind } from '../game/hazards';
 import { PIT_LIMIT, type Race } from '../game/race';
@@ -73,6 +73,14 @@ export const PIT_COLOR = '#ffb21a';
 export const RAIN_COLOR = '#8cc8ff';
 export const PURPLE = '#d28bff';
 export const BOOST_COLOR = '#59e0ff';
+
+export const WHY_OUT: Record<OutReason, { tag: string; badge: string; banner: string; long: string }> = {
+  wheel: { tag: 'WHEEL OFF', badge: 'WHEEL TORN OFF', banner: 'A WHEEL HAS COME OFF', long: 'a wheel was torn off in a crash' },
+  steering: { tag: 'STEERING', badge: 'STEERING BROKEN', banner: 'THE STEERING HAS BROKEN', long: 'the steering was broken in a crash' },
+  fuel: { tag: 'NO FUEL', badge: 'OUT OF FUEL', banner: 'OUT OF FUEL', long: 'the tank ran dry' },
+  engine: { tag: 'ENGINE FAILURE', badge: 'ENGINE FAILURE', banner: 'THE ENGINE HAS BLOWN', long: 'the engine failed during the race' },
+};
+
 /** How tall the speedometer panel is, in HUD units. */
 export const DASH_HEIGHT = 176;
 
@@ -474,7 +482,7 @@ function drawBadges(ctx: CanvasRenderingContext2D, H: number, k: number, s: HudS
       pills.push({ label: 'LOW FUEL  -  ABOUT A LAP LEFT: COME IN', fill: 'rgba(255,90,90,0.92)', ink: '#2a0505', blink: true });
     }
   }
-  if (car.out !== null) pills.push({ label: `${car.out === 'fuel' ? 'OUT OF FUEL' : car.out === 'wheel' ? 'WHEEL TORN OFF' : 'STEERING BROKEN'}  -  OUT OF THE ${race.kind === 'qualifying' ? 'SESSION' : 'RACE'}`, fill: 'rgba(255,90,90,0.95)', ink: '#2a0505' });
+  if (car.out !== null) pills.push({ label: `${WHY_OUT[car.out].badge}  -  OUT OF THE ${race.kind === 'qualifying' ? 'SESSION' : 'RACE'}`, fill: 'rgba(255,90,90,0.95)', ink: '#2a0505' });
   for (const p of pills) {
     if (p.blink && Math.floor(s.time * 4) % 2 === 0) {
       bottom -= 26 * k + 6 * k;

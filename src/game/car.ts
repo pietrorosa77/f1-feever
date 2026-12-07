@@ -113,7 +113,7 @@ const MIN_HEALTH = 0.04;
 export type PitStage = 'none' | 'garage' | 'park' | 'in' | 'service' | 'out';
 
 /** Why a car cannot go on: a wheel torn off, the steering broken by a knock, or no fuel left. */
-export type OutReason = 'wheel' | 'steering' | 'fuel';
+export type OutReason = 'wheel' | 'steering' | 'fuel' | 'engine';
 
 export class Car {
   readonly index: number;
@@ -272,8 +272,7 @@ export class Car {
   }
 
   /**
-   * The car cannot go on: a knock tore a wheel off it or broke its steering, or the tank is empty. It is handed over to the race, which
-   * lets it roll to a stop and takes it off the road. A wheel torn off sends the car spinning one way or the other (`dir`).
+   * The car cannot go on and rolls to a stop. A wheel torn off sends it spinning one way or the other (`dir`).
    */
   breakDown(reason: OutReason, dir: 1 | -1 = 1, wheel = -1): void {
     if (this.out) return;
@@ -284,7 +283,7 @@ export class Car {
     this.boost = 0;
     this.overtake = false;
     this.input = { throttle: 0, brake: 0, steer: 0, boost: false };
-    if (reason !== 'fuel') this.hp = this.base.maxHp * MIN_HEALTH;
+    if (reason === 'wheel' || reason === 'steering') this.hp = this.base.maxHp * MIN_HEALTH;
     if (reason === 'wheel') this.startSpin(dir, 1.3, 7);
     this.flash = 0.4;
   }

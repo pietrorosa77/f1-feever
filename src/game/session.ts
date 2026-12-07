@@ -2,7 +2,7 @@ import { Rng, hashInts } from '../core/rng';
 import type { AIProfile, CarSetup } from './car';
 import type { Event } from './calendar';
 import { AUTO_RAIN_SCALE, DEFAULT_SETUP, DIFFICULTY_ORDER, LAP_CHOICES, SHOWER, type Difficulty, type Setup, type TyreId, type Weather } from './data';
-import { Race } from './race';
+import { Race, type EngineFailurePlan } from './race';
 import { GRID, entryFor, type Entry } from './roster';
 import type { Track } from './track';
 
@@ -109,6 +109,7 @@ export interface RaceOptions {
   grid?: readonly number[];
   /** Whether oil is left on the road now and then (on unless this says otherwise). */
   spills?: boolean;
+  engineFailure?: EngineFailurePlan | null;
 }
 
 const rivalSetup = (index: number, tyre: TyreId): Setup => ({ tyre, wing: index % 3, spring: (index * 5) % 3, fuel: 1 });
@@ -132,7 +133,10 @@ function carSetups(settings: RaceSettings, conditions: Conditions, seed: number,
 export function createRace(track: Track, settings: RaceSettings, conditions: Conditions, seed: number, opts: RaceOptions = {}): Race {
   const setups = carSetups(settings, conditions, seed, opts.attract ?? false);
   const grid = opts.grid ? [...opts.grid] : gridOrder(seed, conditions.weather === 'rain');
-  return new Race({ track, laps: settings.laps, setups, grid, seed, difficulty: settings.difficulty, weather: conditions.weather, shower: conditions.shower, assist: opts.assist ?? false, spills: opts.spills });
+  return new Race({
+    track, laps: settings.laps, setups, grid, seed, difficulty: settings.difficulty, weather: conditions.weather,
+    shower: conditions.shower, assist: opts.assist ?? false, spills: opts.spills, engineFailure: opts.engineFailure,
+  });
 }
 
 /** The qualifying session before a race: every car in its box in the pit lane, a few minutes to set a lap, and the grid of the race is the result. */

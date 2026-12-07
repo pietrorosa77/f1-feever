@@ -377,7 +377,7 @@ export const DRAFT = {
 /* ------------------------------------------------------------------ weather */
 
 /** Scale the circuit's wet-start odds and the dry-start shower odds in AUTO. */
-export const AUTO_RAIN_SCALE = 0.2;
+export const AUTO_RAIN_SCALE = 0.25;
 
 export const WEATHERS: Record<Weather, { name: string; roadGrip: number; offroadGrip: number; brake: number }> = {
   dry: { name: 'DRY', roadGrip: 1, offroadGrip: 1, brake: 1 },
@@ -465,6 +465,9 @@ export const BREAK = {
   hurt: 1.5,
   clear: 6,
 } as const;
+
+/** If a season gets its one engine failure, it happens between these fractions of the chosen driver's race. */
+export const ENGINE_FAILURE = { seasonChance: 0.2, from: 0.15, to: 0.9 } as const;
 
 /* -------------------------------------------------------------- difficulty */
 

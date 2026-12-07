@@ -8,7 +8,7 @@ import type { LapRecord } from '../game/records';
 import { TrackPoint } from '../game/track';
 import { drawBoostFlame } from './boostFlame';
 import { Effects, drawRainOverlay, drawSpeedVignette } from './effects';
-import { PIT_COLOR, PURPLE, drawHud, formatLap, ordinal, type Banner, type FeedItem, type HudKeys, type HudState } from './hud';
+import { PIT_COLOR, PURPLE, WHY_OUT, drawHud, formatLap, ordinal, type Banner, type FeedItem, type HudKeys, type HudState } from './hud';
 import { viewScale } from './layout';
 import { NightLayer } from './nightLayer';
 import { drawDebrisArt, drawOilArt } from './roadArt';
@@ -245,7 +245,6 @@ export class RaceView {
       this.updateCamera(dt);
     }
     this.fx.update(dt, this.race, [this.view], this.trackView.theme.shoulder);
-    if (this.race.phase === 'running') this.fx.emitAir(dt, this.follow, this.view);
     this.skidClock += dt;
     if (this.skidClock >= SKID_PRINT_EVERY) {
       this.skidClock = 0;
@@ -552,14 +551,14 @@ export class RaceView {
       case 'out': {
         const car = cars[e.car]!;
         const session = this.race.kind === 'qualifying';
-        const why = e.reason === 'wheel' ? 'A WHEEL HAS COME OFF' : e.reason === 'steering' ? 'THE STEERING HAS BROKEN' : 'OUT OF FUEL';
+        const why = WHY_OUT[e.reason];
         const s = this.spatial(e.x, e.y);
         if (e.reason !== 'fuel') a?.play('wall', { volume: Math.max(0.3, s.volume), pan: s.pan });
         if (car === this.follow && car.human) {
           this.shake(e.reason === 'fuel' ? 0 : 10);
-          this.announce({ text: session ? 'OUT OF THE SESSION' : 'YOU ARE OUT', sub: why, color: '#ff5a4a', ttl: 6, pop: true });
+          this.announce({ text: session ? 'OUT OF THE SESSION' : 'YOU ARE OUT', sub: why.banner, color: '#ff5a4a', ttl: 6, pop: true });
         } else {
-          this.say(`${car.entry.driver.code}  OUT  -  ${e.reason === 'wheel' ? 'WHEEL' : e.reason === 'steering' ? 'STEERING' : 'NO FUEL'}`, '#ff8a6a', 3.4);
+          this.say(`${car.entry.driver.code}  OUT  -  ${why.tag}`, '#ff8a6a', 3.4);
         }
         break;
       }
@@ -638,7 +637,6 @@ export class RaceView {
     }
     this.drawHazards(ctx, view);
     this.fx.drawWakes(ctx, view, race);
-    this.fx.drawAir(ctx, view, race.wetness > 0.5 ? '205,222,240' : this.isNight() ? '170,205,255' : '255,255,255', (2.2 * (h / 900)) / scale);
     this.drawCars(ctx, view, scale);
     this.fx.drawParticles(ctx, view);
     this.trackView.drawTop(ctx, view);

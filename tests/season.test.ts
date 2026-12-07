@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { CALENDAR, CIRCUITS } from '../src/game/calendar';
-import { ROUNDS, decodeSeason, driverStandings, newSeason, nextRound, recordRound, seasonOver, standingsOf, teamStandings } from '../src/game/championship';
+import { ROUNDS, decodeSeason, driverStandings, engineFailureFor, newSeason, nextRound, recordRound, seasonOver, standingsOf, teamStandings } from '../src/game/championship';
 import { completeOffseason, newCareer } from '../src/game/career';
 import { POINTS_TABLE, SHOWER } from '../src/game/data';
 import { GRID, TEAMS, applyRoster, entryFor, resetRoster } from '../src/game/roster';
@@ -46,7 +46,7 @@ describe('the conditions of a race', () => {
         if (weather === 'rain' || shower !== null) rainy++;
       });
     }
-    expect(rainy / seasons).toBeGreaterThan(1);
+    expect(rainy / seasons).toBeGreaterThan(1.4);
     expect(rainy / seasons).toBeLessThan(2);
   });
 
@@ -75,7 +75,7 @@ describe('the conditions of a race', () => {
     const wetCircuit = sample(spa);
     const dryCircuit = sample(yas);
     expect(wetCircuit.wet).toBeGreaterThan(0.05);
-    expect(wetCircuit.wet).toBeLessThan(0.1);
+    expect(wetCircuit.wet).toBeLessThan(0.12);
     expect(wetCircuit.showers).toBeGreaterThan(0.02);
     expect(wetCircuit.showers).toBeLessThan(0.045);
     expect(dryCircuit.wet).toBeLessThan(0.01);
@@ -101,6 +101,40 @@ describe('a championship', () => {
     expect(ROUNDS).toBe(23);
     expect(CALENDAR[0]!.venue).toBe('Albert Park');
     expect(CALENDAR[22]!.venue).toBe('Yas Marina');
+  });
+
+  it('schedules no more than one engine failure per season and can pick any seat or round', () => {
+    const seasons = 2000;
+    const affectedSeats = new Set<number>();
+    const affectedRounds = new Set<number>();
+    let affectedSeasons = 0;
+    for (let seed = 0; seed < seasons; seed++) {
+      let failures = 0;
+      for (let round = 0; round < ROUNDS; round++) {
+        const plan = engineFailureFor(seed, round);
+        if (!plan) continue;
+        failures++;
+        affectedSeats.add(plan.car);
+        affectedRounds.add(round);
+        expect(engineFailureFor(seed, round)).toEqual(plan);
+      }
+      expect(failures, `seed ${seed}`).toBeLessThanOrEqual(1);
+      if (failures) affectedSeasons++;
+    }
+    expect(affectedSeasons / seasons).toBeGreaterThan(0.15);
+    expect(affectedSeasons / seasons).toBeLessThan(0.25);
+    expect(affectedSeats).toEqual(new Set(GRID.map((e) => e.slot)));
+    expect(affectedRounds.size).toBe(ROUNDS);
+  });
+
+  it('keeps engine failures rare in Quick Race too', () => {
+    const races = 10_000;
+    let affected = 0;
+    for (let seed = 0; seed < races; seed++) {
+      if (engineFailureFor(seed, null)) affected++;
+    }
+    expect(affected / races).toBeGreaterThan(0.004);
+    expect(affected / races).toBeLessThan(0.012);
   });
 
   it('scores 25, 18, 15... for the first ten, ranks by wins when points are level, and gives the teams the sum of their drivers', () => {
