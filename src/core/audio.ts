@@ -277,9 +277,7 @@ export class AudioEngine {
         this.tone('sawtooth', 520, 190, 0.55, 0.09 * v, 0, p);
         break;
       case 'boost':
-        // The battery deployed: a rising whoosh and a whine.
-        this.burst(0.4, 0.13 * v, 'bandpass', 700, 3400, 0, p);
-        this.tone('sine', 320, 900, 0.3, 0.07 * v, 0, p);
+        this.tone('sine', 460, 720, 0.2, 0.065 * v, 0, p);
         break;
       case 'move':
         this.tone('square', 620, 620, 0.04, 0.07 * v);

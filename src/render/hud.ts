@@ -73,6 +73,7 @@ export const PIT_COLOR = '#ffb21a';
 export const RAIN_COLOR = '#8cc8ff';
 export const PURPLE = '#d28bff';
 export const BOOST_COLOR = '#59e0ff';
+export const ERS_ACTIVE = 0.15;
 
 export const WHY_OUT: Record<OutReason, { tag: string; badge: string; banner: string; long: string }> = {
   wheel: { tag: 'WHEEL OFF', badge: 'WHEEL TORN OFF', banner: 'A WHEEL HAS COME OFF', long: 'a wheel was torn off in a crash' },
@@ -355,6 +356,11 @@ function drawMinimap(ctx: CanvasRenderingContext2D, x: number, y: number, pw: nu
   // The start line.
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(ox + race.track.x[0]! * sc - 5 * k, oy + race.track.y[0]! * sc - 1.5 * k, 10 * k, 3 * k);
+  if (race.kind === 'race' && race.laps > 1) {
+    const point = trackView.detectionPoint;
+    ctx.fillStyle = PURPLE;
+    ctx.fillRect(ox + point.x * sc - 2.5 * k, oy + point.y * sc - 2.5 * k, 5 * k, 5 * k);
+  }
 
   // What lies on the road: oil, and the pieces of cars.
   for (const h of race.hazards.list) {
@@ -431,7 +437,7 @@ function hazardAhead(race: Race, car: Car): { kind: HazardKind; ahead: number } 
   return best;
 }
 
-/** Little pills above the speedometer: a hazard ahead, the battery boost, the slipstream, the driving aid braking, and tyres that do not suit the weather. */
+/** Little pills above the speedometer: hazards, slipstream, driving aids, and warnings about the car's condition. */
 function drawBadges(ctx: CanvasRenderingContext2D, H: number, k: number, s: HudState, at?: { x: number; bottom: number }): void {
   const x = at ? at.x : 16 * k;
   let bottom = (at ? at.bottom : H - 16 * k) - DASH_HEIGHT * k - 8 * k;
@@ -443,8 +449,6 @@ function drawBadges(ctx: CanvasRenderingContext2D, H: number, k: number, s: HudS
     const near = hazard.ahead < 420 * PACE;
     pills.push({ label: `${hazard.kind === 'oil' ? 'OIL' : 'DEBRIS'} AHEAD`, fill: near ? 'rgba(255,90,70,0.95)' : 'rgba(255,170,40,0.92)', ink: near ? '#2a0505' : '#2a1700', blink: near });
   }
-  if (car.overtake && car.pitStage === 'none') pills.push({ label: 'OVERTAKE MODE', fill: 'rgba(214,120,255,0.95)', ink: '#2a0733' });
-  else if (car.boost > 0.3 && car.pitStage === 'none') pills.push({ label: 'BOOST', fill: 'rgba(89,224,255,0.92)', ink: '#04202a' });
   if (s.autoBrake) pills.push({ label: 'AUTO-BRAKE', fill: 'rgba(255,170,40,0.92)', ink: '#2a1700' });
   if (car.draft > 0.25 && car.pitStage === 'none') pills.push({ label: 'SLIPSTREAM', fill: 'rgba(89,224,255,0.92)', ink: '#04202a' });
   const slicks = car.tyre !== 'wet' && race.wetness > 0.3;
@@ -559,12 +563,14 @@ function drawDash(ctx: CanvasRenderingContext2D, H: number, k: number, car: Car,
   text(ctx, `${Math.ceil(ratio * 100)}%`, x + 14 * k + half, y + 126 * k, 12 * k, 'rgba(255,255,255,0.85)', 'right', '700', false);
   drawFuelGauge(ctx, x + 24 * k + half, y + 126 * k, half, k, car, race);
 
-  // The battery that the boost draws on, and the state of the wings: X (open, low drag, for the straights) or Z (shut, high downforce).
+  // ERS deployment and charge, and the state of the wings: X (open, low drag) or Z (shut, high downforce).
   const ers = clamp(car.ers, 0, 1);
-  const hot = car.overtake ? '#d68cff' : BOOST_COLOR;
+  const deploying = car.boost > ERS_ACTIVE;
+  const hot = car.overtake ? PURPLE : BOOST_COLOR;
+  const label = car.overtake ? (deploying ? 'OVERTAKE ACTIVE' : 'OVERTAKE READY') : (deploying ? 'ERS DEPLOYING' : 'ERS BATTERY');
   const chipW = 38 * k;
   const barW = w - 28 * k - chipW - 8 * k;
-  text(ctx, car.overtake ? 'OVERTAKE MODE' : 'BATTERY', x + 14 * k, y + 156 * k, 11 * k, car.overtake ? hot : 'rgba(255,255,255,0.6)');
+  text(ctx, label, x + 14 * k, y + 156 * k, 11 * k, deploying || car.overtake ? hot : 'rgba(255,255,255,0.6)');
   text(ctx, `${Math.round(ers * 100)}%`, x + 14 * k + barW, y + 156 * k, 12 * k, 'rgba(255,255,255,0.85)', 'right', '700', false);
   bar(ctx, x + 14 * k, y + 162 * k, barW, 10 * k, ers, ers < 0.15 ? '#ff5a4a' : hot);
   const open = car.aero > 0.5;

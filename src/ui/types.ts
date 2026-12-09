@@ -108,8 +108,8 @@ export interface AppApi {
   startSeason(settings: RaceSettings, pilot: CareerPilot): void;
   /** Opens qualifying or the starting grid for a single race on a circuit. */
   startQuickRace(settings: RaceSettings, circuit: number): void;
-  /** The paddock to the grid: the next round of the championship starts. */
-  beginRound(): void;
+  /** Starts the next championship weekend with the selected engine. */
+  beginRound(engine?: number): void;
   /** After the results: the paddock of the next round, or the end of the season. */
   afterResults(): void;
   /** After a quick race: the same race on the same circuit again. */

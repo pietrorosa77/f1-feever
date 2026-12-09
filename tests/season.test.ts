@@ -37,7 +37,7 @@ describe('the conditions of a race', () => {
     expect(conditionsFor(spa, { time: 'night', weather: 'rain' }, 5)).toEqual({ night: true, weather: 'rain', shower: null });
   });
 
-  it('keeps rain to about one or two rounds per AUTO career season, including mid-race showers', () => {
+  it('averages about two rainy rounds per AUTO career season, including mid-race showers', () => {
     const seasons = 600;
     let rainy = 0;
     for (let seed = 0; seed < seasons; seed++) {
@@ -46,8 +46,8 @@ describe('the conditions of a race', () => {
         if (weather === 'rain' || shower !== null) rainy++;
       });
     }
-    expect(rainy / seasons).toBeGreaterThan(1.4);
-    expect(rainy / seasons).toBeLessThan(2);
+    expect(rainy / seasons).toBeGreaterThan(1.7);
+    expect(rainy / seasons).toBeLessThan(2.2);
   });
 
   it('keeps wet starts and showers occasional in AUTO, and honours manually chosen weather', () => {
@@ -74,12 +74,12 @@ describe('the conditions of a race', () => {
     };
     const wetCircuit = sample(spa);
     const dryCircuit = sample(yas);
-    expect(wetCircuit.wet).toBeGreaterThan(0.05);
-    expect(wetCircuit.wet).toBeLessThan(0.12);
-    expect(wetCircuit.showers).toBeGreaterThan(0.02);
-    expect(wetCircuit.showers).toBeLessThan(0.045);
-    expect(dryCircuit.wet).toBeLessThan(0.01);
-    expect(dryCircuit.showers).toBeLessThan(0.02);
+    expect(wetCircuit.wet).toBeGreaterThan(0.1);
+    expect(wetCircuit.wet).toBeLessThan(0.14);
+    expect(wetCircuit.showers).toBeGreaterThan(0.035);
+    expect(wetCircuit.showers).toBeLessThan(0.06);
+    expect(dryCircuit.wet).toBeLessThan(0.015);
+    expect(dryCircuit.showers).toBeLessThan(0.023);
     for (let seed = 0; seed < 500; seed++) {
       expect(conditionsFor(spa, { time: 'auto', weather: 'dry' }, seed)).toMatchObject({ weather: 'dry', shower: null });
       expect(conditionsFor(spa, { time: 'auto', weather: 'rain' }, seed)).toMatchObject({ weather: 'rain', shower: null });
@@ -121,8 +121,8 @@ describe('a championship', () => {
       expect(failures, `seed ${seed}`).toBeLessThanOrEqual(1);
       if (failures) affectedSeasons++;
     }
-    expect(affectedSeasons / seasons).toBeGreaterThan(0.15);
-    expect(affectedSeasons / seasons).toBeLessThan(0.25);
+    expect(affectedSeasons / seasons).toBeGreaterThan(0.25);
+    expect(affectedSeasons / seasons).toBeLessThan(0.35);
     expect(affectedSeats).toEqual(new Set(GRID.map((e) => e.slot)));
     expect(affectedRounds.size).toBe(ROUNDS);
   });
@@ -133,8 +133,8 @@ describe('a championship', () => {
     for (let seed = 0; seed < races; seed++) {
       if (engineFailureFor(seed, null)) affected++;
     }
-    expect(affected / races).toBeGreaterThan(0.004);
-    expect(affected / races).toBeLessThan(0.012);
+    expect(affected / races).toBeGreaterThan(0.009);
+    expect(affected / races).toBeLessThan(0.018);
   });
 
   it('scores 25, 18, 15... for the first ten, ranks by wins when points are level, and gives the teams the sum of their drivers', () => {

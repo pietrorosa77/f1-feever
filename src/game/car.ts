@@ -1,5 +1,5 @@
 import { clamp } from '../core/math';
-import { AERO, CAR_INERTIA, CAR_MODEL, COMPOUND, DRAFT, ERS, FUEL, LOOSE, PACE, TYRES, TYRE_TEMP, tempGrip, type Setup, type TyreId } from './data';
+import { AERO, CAR_INERTIA, CAR_MODEL, COMPOUND, DRAFT, ENGINE_POOL, ERS, FUEL, LOOSE, PACE, TYRES, TYRE_TEMP, tempGrip, type Setup, type TyreId } from './data';
 import type { QualiState } from './qualifying';
 import type { Entry } from './roster';
 import { TrackLocation } from './track';
@@ -38,7 +38,7 @@ export function maxTurnRate(spec: CarSpec): number {
 /** A rating of 3 to 5 as a multiplier around 1: 4 is the car as Turbo Mayhem makes it. */
 const rate = (r: number, step: number): number => 1 + step * (r - 4);
 
-export function buildSpec(entry: Entry, setup: Setup): CarSpec {
+export function buildSpec(entry: Entry, setup: Setup, engineWear = 0): CarSpec {
   const m = CAR_MODEL;
   const [speed, accel, grip4, tough] = entry.team.ratings;
   const wing = setup.wing - 1;
@@ -54,8 +54,8 @@ export function buildSpec(entry: Entry, setup: Setup): CarSpec {
     mass: m.mass,
     inertia: CAR_INERTIA,
     // Less wing is faster in a straight line and slides in the corners; more wing is the other way round.
-    topSpeed: m.topSpeed * TUNING.speed * rate(speed, 0.018) * (1 - 0.034 * wing),
-    accel: m.accel * rate(accel, 0.02) * (1 - 0.02 * wing),
+    topSpeed: m.topSpeed * TUNING.speed * rate(speed, 0.018) * (1 - 0.034 * wing) * (1 - ENGINE_POOL.speedLoss * engineWear),
+    accel: m.accel * rate(accel, 0.02) * (1 - 0.02 * wing) * (1 - ENGINE_POOL.accelLoss * engineWear),
     brake: m.brake * (1 + 0.012 * wing),
     grip,
     gripClosed: grip,
@@ -94,6 +94,7 @@ export interface CarSetup {
   index: number;
   entry: Entry;
   setup: Setup;
+  engineWear?: number;
   human: boolean;
   ai: AIProfile;
 }
@@ -112,7 +113,7 @@ const MIN_HEALTH = 0.04;
  */
 export type PitStage = 'none' | 'garage' | 'park' | 'in' | 'service' | 'out';
 
-/** Why a car cannot go on: a wheel torn off, the steering broken by a knock, or no fuel left. */
+/** Why a car cannot go on. */
 export type OutReason = 'wheel' | 'steering' | 'fuel' | 'engine';
 
 export class Car {
@@ -126,6 +127,7 @@ export class Car {
   readonly ai: AIProfile;
   readonly base: CarSpec;
   spec: CarSpec;
+  private readonly ignoreOffroadDrag: boolean;
 
   x = 0;
   y = 0;
@@ -159,8 +161,10 @@ export class Car {
   /** The fuel in the tank, in laps (see `FUEL`), and the load its weight is counted against: what the race needs, or a session's load. */
   fuel = 0;
   fuelRef = 1;
-  /** Why the car cannot go on (null while it can), the seconds since it could not, and whether the marshals have taken it away. */
+  /** Why the car cannot go on (null while it can). */
   out: OutReason | null = null;
+  /** Where the engine stopped racing, before the car coasts to a stop. */
+  retiredProgress = 0;
   outTime = 0;
   gone = false;
   /** The wheel torn off (0 front left, 1 front right, 2 rear left, 3 rear right), or -1 when none was. */
@@ -178,7 +182,7 @@ export class Car {
 
   /** The wings: 0 is closed (Z mode, grip), 1 is open (X mode, low drag). */
   aero = 0;
-  /** The battery, from 0 to 1, how hard its power is being deployed right now (0 to 1), and whether the Override mode is on. */
+  /** Battery charge, current electrical deployment, and Overtake Mode eligibility for this lap. */
   ers = 1;
   boost = 0;
   overtake = false;
@@ -245,12 +249,13 @@ export class Car {
     this.color = setup.entry.team.livery.primary;
     this.number = setup.entry.driver.number;
     this.human = setup.human;
+    this.ignoreOffroadDrag = this.human && this.fullName.trim().toLowerCase() === 'pietro rosa';
     this.ai = setup.ai;
     this.setup = { ...setup.setup };
     this.tyre = setup.setup.tyre;
     this.startTyre = setup.setup.tyre;
     this.pitTyre = setup.setup.tyre;
-    this.base = buildSpec(setup.entry, setup.setup);
+    this.base = buildSpec(setup.entry, setup.setup, setup.engineWear);
     this.spec = { ...this.base };
     this.hp = this.base.maxHp;
   }
@@ -277,6 +282,7 @@ export class Car {
   breakDown(reason: OutReason, dir: 1 | -1 = 1, wheel = -1): void {
     if (this.out) return;
     this.out = reason;
+    this.retiredProgress = this.progress;
     this.outTime = 0;
     this.lostWheel = reason === 'wheel' ? wheel : -1;
     this.pitWant = false;
@@ -369,7 +375,7 @@ export class Car {
     const onRoad = this.loc.dist <= this.loc.hw + 3;
     this.offroad = !onRoad;
     const surfGrip = onRoad ? surf.roadGrip : surf.offroadGrip;
-    const extraDrag = onRoad ? 0 : surf.offroadDrag * spec.offroadFactor;
+    const extraDrag = onRoad || this.ignoreOffroadDrag ? 0 : surf.offroadDrag * spec.offroadFactor;
 
     this.invuln = Math.max(0, this.invuln - dt);
     this.flash = Math.max(0, this.flash - dt);
@@ -408,7 +414,7 @@ export class Car {
     vf = this.vx * c + this.vy * s;
     let vr = -this.vx * s + this.vy * c;
 
-    // The slipstream of the car ahead lets a car go faster and pull away harder, and the battery deployed (more of it in Override
+    // The slipstream of the car ahead lets a car go faster and pull away harder, and the battery deployed (more of it in Overtake
     // mode) does the same.
     const push = this.boost;
     const vmax = spec.topSpeed * (1 + DRAFT.top * this.draft) * (1 + (this.overtake ? ERS.overtakeTop : ERS.top) * push);

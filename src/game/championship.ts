@@ -2,6 +2,7 @@ import { Rng, hashInts } from '../core/rng';
 import { CALENDAR } from './calendar';
 import type { Standings } from './career';
 import { ENGINE_FAILURE, POINTS_TABLE, type Weather } from './data';
+import { decodeEngines, recordEngines, type EnginePools, type EngineRound, type EngineRun } from './engines';
 import type { EngineFailurePlan } from './race';
 import { cleanRace, type RaceSettings } from './session';
 import { GRID, TEAMS, teamOf, type Team } from './roster';
@@ -24,6 +25,7 @@ export interface Season {
   seed: number;
   settings: RaceSettings;
   rounds: RoundRecord[];
+  engines: EnginePools;
 }
 
 export const ROUNDS = CALENDAR.length;
@@ -40,7 +42,7 @@ export function engineFailureFor(seed: number, round: number | null): EngineFail
 }
 
 export function newSeason(settings: RaceSettings, seed: number): Season {
-  return { version: SEASON_VERSION, seed, settings: { ...settings, setup: { ...settings.setup } }, rounds: [] };
+  return { version: SEASON_VERSION, seed, settings: { ...settings, setup: { ...settings.setup } }, rounds: [], engines: {} };
 }
 
 /** The Grand Prix to run next (0 for the first). */
@@ -59,10 +61,11 @@ const outOf = (codes: ReadonlySet<string>, out: unknown): { out?: string[] } => 
 };
 
 /** Adds a Grand Prix to the season. It refuses a result that is not a full grid, or a season that is over. */
-export function recordRound(season: Season, record: RoundRecord): Season {
+export function recordRound(season: Season, record: RoundRecord, engineReport?: { choices: EngineRound; runs: readonly EngineRun[] }): Season {
   const codes = liveCodes();
   if (seasonOver(season) || !isOrder(record.order, codes) || !codes.has(record.fastest)) throw new Error('That result does not belong to the next Grand Prix.');
-  return { ...season, rounds: [...season.rounds, { order: record.order.slice(), fastest: record.fastest, weather: record.weather, night: record.night, ...outOf(codes, record.out) }] };
+  const engines = engineReport ? recordEngines(season.engines, engineReport.choices, engineReport.runs) : season.engines;
+  return { ...season, engines, rounds: [...season.rounds, { order: record.order.slice(), fastest: record.fastest, weather: record.weather, night: record.night, ...outOf(codes, record.out) }] };
 }
 
 /**
@@ -78,7 +81,9 @@ export function decodeSeason(value: unknown, codes: ReadonlySet<string> = liveCo
     if (!r || !isOrder(r.order, codes) || typeof r.fastest !== 'string' || !codes.has(r.fastest)) return null;
     rounds.push({ order: r.order.slice(), fastest: r.fastest, weather: r.weather === 'rain' ? 'rain' : 'dry', night: r.night === true, ...outOf(codes, r.out) });
   }
-  return { version: SEASON_VERSION, seed: v.seed, settings: cleanRace(v.settings, codes), rounds };
+  const engines = decodeEngines(v.engines, codes, rounds.length);
+  if (!engines) return null;
+  return { version: SEASON_VERSION, seed: v.seed, settings: cleanRace(v.settings, codes), rounds, engines };
 }
 
 export interface DriverScore {

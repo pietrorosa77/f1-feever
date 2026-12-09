@@ -152,6 +152,17 @@
   height: 12px;
 }
 
+html.touch .grid .selector {
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr) 46px;
+}
+
+html.touch .grid .row-label {
+  grid-column: 1 / -1;
+  width: auto;
+  text-align: center;
+}
+
 .grid-tyre-advice {
   margin: 6px 0 0;
   font-size: 12px;

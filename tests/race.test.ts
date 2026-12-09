@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { newCareer } from '../src/game/career';
 import { SIM_DT } from '../src/game/data';
 import { PIT_LIMIT, type RaceEvent } from '../src/game/race';
+import { applyRoster, resetRoster } from '../src/game/roster';
 import { DEFAULT_RACE } from '../src/game/session';
 import { alone, drive, event, makeRace, run } from './helpers';
 
@@ -25,6 +27,34 @@ describe('a race of 22 computer drivers', () => {
 });
 
 describe('driving by hand', () => {
+  it.each([
+    { name: '  PIETRO   ROSA  ', human: true, keepsSpeed: true },
+    { name: 'Pietro Rossi', human: true, keepsSpeed: false },
+    { name: 'Pietro Rosa', human: false, keepsSpeed: false },
+  ])('applies the off-track slowdown for $name (human: $human) unless the cheat is active', ({ name, human, keepsSpeed }) => {
+    const career = newCareer({ name, age: 21, team: 'haas' }, 7);
+    applyRoster(career.teams);
+    try {
+      const race = makeRace('MNZ', { driver: career.player }, !human);
+      const car = race.cars.find((c) => c.entry.driver.code === career.player)!;
+      const speedAfter = (offroad: boolean): number => {
+        car.place(0, 0, 0);
+        car.loc.dist = offroad ? car.loc.hw + 30 : 0;
+        car.vx = car.spec.topSpeed;
+        car.input.throttle = 1;
+        for (let i = 0; i < 30; i++) car.integrate(SIM_DT, race.surface);
+        expect(car.offroad).toBe(offroad);
+        return car.speed;
+      };
+      const onRoad = speedAfter(false);
+      const offRoad = speedAfter(true);
+      if (keepsSpeed) expect(offRoad).toBeCloseTo(onRoad, 6);
+      else expect(offRoad).toBeLessThan(onRoad * 0.9);
+    } finally {
+      resetRoster();
+    }
+  });
+
   for (const code of ['MEL', 'MCO', 'SPA', 'SIN', 'LAS', 'BAK']) {
     it(`takes the car round ${event(code).venue} without hitting the barriers hard`, () => {
       // On a clear road: this is about the barriers, and a driver who does not look at the traffic is knocked about in the pack at the start.

@@ -1,6 +1,7 @@
 import type { Action } from '../core/input';
 import type { Event } from '../game/calendar';
 import { TYRES, TYRE_ORDER, type TyreId, type Weather } from '../game/data';
+import type { EngineRound } from '../game/engines';
 import type { QualiResultEntry } from '../game/race';
 import { GRID } from '../game/roster';
 import { WHY_OUT, formatLap } from '../render/hud';
@@ -17,6 +18,8 @@ type GridEntry = Pick<QualiResultEntry, 'car' | 'position' | 'color' | 'fullName
 /** The order and starting conditions of the upcoming race. */
 export interface GridData {
   entries: readonly GridEntry[];
+  grid: readonly number[];
+  engines?: EngineRound;
   event: Event;
   /** The code of the driver the player had. */
   driver: string;
@@ -35,17 +38,24 @@ export function createGridScreen(app: AppApi, data: GridData): Screen {
   const { entries, event, qualifying } = data;
   const menu = new Menu((k) => app.sfx(k));
   const pole = entries[0]!;
+  const poleCode = GRID[pole.car]!.driver.code;
   const mine = entries.find((r) => GRID[r.car]!.driver.code === data.driver)!;
+  const startingPosition = data.grid.indexOf(mine.car) + 1;
+  const myEngine = data.engines?.[mine.car];
+  const showsPenalties = data.engines?.some((engine) => engine.penalty > 0) ?? false;
   const mineBest = mine.best ?? Infinity;
   const poleBest = pole.best ?? Infinity;
   const rows = entries.map((r) => {
     const code = GRID[r.car]!.driver.code;
     const best = r.best ?? Infinity;
+    const drop = data.engines?.[r.car]?.penalty;
     return h(
       'tr',
       { class: code === data.driver ? 'me' : '' },
       h('td', { class: 'pos' }, String(r.position)),
-      h('td', null, chip(r.color), h('span', { class: 'name' }, r.fullName), r.out ? h('span', { class: 'tag pen' }, WHY_OUT[r.out].tag) : null),
+      showsPenalties ? h('td', { class: 'num' }, String(data.grid.indexOf(r.car) + 1)) : null,
+      h('td', null, chip(r.color), h('span', { class: 'name' }, r.fullName), r.out ? h('span', { class: 'tag pen' }, WHY_OUT[r.out].tag) : null,
+        drop ? h('span', { class: 'tag pen' }, `ENGINE -${drop}`) : null),
       h('td', { class: 'dim car' }, r.team),
       qualifying ? h('td', { class: Number.isFinite(best) ? '' : 'dim' }, Number.isFinite(best) ? formatLap(best) : 'NO TIME') : null,
       qualifying ? h('td', { class: 'dim gap' }, gapText(best, poleBest)) : null,
@@ -54,7 +64,8 @@ export function createGridScreen(app: AppApi, data: GridData): Screen {
   const table = h(
     'table',
     { class: 'tbl' },
-    h('thead', null, h('tr', null, h('th', null, 'P'), h('th', null, 'DRIVER'), h('th', { class: 'car' }, 'TEAM'), qualifying ? h('th', null, 'BEST LAP') : null, qualifying ? h('th', null, 'GAP') : null)),
+    h('thead', null, h('tr', null, h('th', null, showsPenalties ? (qualifying ? 'QUALI' : 'PACE') : 'P'), showsPenalties ? h('th', { class: 'num' }, 'GRID') : null,
+      h('th', null, 'DRIVER'), h('th', { class: 'car' }, 'TEAM'), qualifying ? h('th', null, 'BEST LAP') : null, qualifying ? h('th', null, 'GAP') : null)),
     h('tbody', null, ...rows),
   );
 
@@ -86,22 +97,27 @@ export function createGridScreen(app: AppApi, data: GridData): Screen {
   const notes: HTMLElement[] = [];
   const rec = qualifying?.record;
   if (rec?.broken) notes.push(h('p', { class: 'note earned' }, rec.record.you ? '★ NEW TRACK RECORD' : '★ NEW TRACK RECORD  (SET BY A COMPUTER DRIVER)', h('small', null, `${formatLap(rec.record.time)}  ·  ${holderText(rec.record)}`)));
-  if (mine.position === 1 && (!qualifying || Number.isFinite(mineBest))) notes.push(h('p', { class: 'note earned' }, '★ POLE POSITION', qualifying ? h('small', null, formatLap(mineBest)) : null));
+  if (mine.position === 1 && (!qualifying || Number.isFinite(mineBest))) {
+    const title = startingPosition === 1 ? '★ POLE POSITION' : qualifying ? '★ FASTEST IN QUALIFYING' : '★ FASTEST BY PACE';
+    notes.push(h('p', { class: 'note earned' }, title, qualifying ? h('small', null, formatLap(mineBest)) : null));
+  }
   else if (mine.out) notes.push(h('p', { class: 'note' }, '✖ OUT OF THE SESSION', h('small', null, `${WHY_OUT[mine.out].long}${Number.isFinite(mineBest) ? '' : ': you start from the back of the grid'}`)));
   else if (qualifying && !Number.isFinite(mineBest)) notes.push(h('p', { class: 'note' }, 'NO TIME SET', h('small', null, 'you start from the back of the grid')));
 
   const payout = h(
     'div',
     { class: 'payout' },
-    h('div', { class: 'big-pos' }, place(mine.position)),
+    h('div', { class: 'big-pos' }, place(startingPosition)),
     h('div', { class: 'big-label' }, 'YOU START'),
     h('div', { class: 'forecast' }, h('span', { class: `pill-tag${wet ? ' rain' : ''}` }, wet ? 'RAIN AT START' : 'DRY AT START')),
     tyreSel.el,
     advice,
     h('div', { class: 'actions' }, start, quit),
+    showsPenalties ? line(qualifying ? 'Qualified' : 'By pace', place(mine.position)) : null,
+    myEngine?.penalty ? line('Engine penalty', `${myEngine.penalty} grid places`, 'bad') : null,
     qualifying ? line('Your lap', Number.isFinite(mineBest) ? formatLap(mineBest) : 'NO TIME') : null,
     qualifying ? line('Laps run', String(mine.laps ?? 0)) : null,
-    line('Pole', `${GRID[pole.car]!.driver.code}  ${Number.isFinite(poleBest) ? formatLap(poleBest) : ''}`),
+    line(showsPenalties ? (qualifying ? 'Fastest qualifier' : 'Top by pace') : 'Pole', Number.isFinite(poleBest) ? `${poleCode}  ${formatLap(poleBest)}` : poleCode),
     rec ? line('Pole record', `${formatLap(rec.record.time)}  ${rec.record.you ? '(yours)' : ''}`.trim(), rec.record.you ? 'total' : '') : null,
     qualifying ? line('Session', `${Math.round(qualifying.length / 60)} min`) : null,
     ...notes,

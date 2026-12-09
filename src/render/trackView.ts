@@ -1,4 +1,4 @@
-import { CAR_MODEL, THEMES, type Theme } from '../game/data';
+import { CAR_MODEL, ERS, THEMES, type Theme } from '../game/data';
 import { Track, TrackPoint, bayStation, type SceneryItem } from '../game/track';
 import { shade } from './color';
 import { getSceneryArt } from './scenery';
@@ -44,6 +44,7 @@ export class TrackView {
 
   /** Whole centerline, used by the minimap. */
   readonly outline: Path2D;
+  readonly detectionPoint: TrackPoint;
 
   private readonly geometry: TrackGeometry;
   private patterns: { ground: CanvasPattern; shoulder: CanvasPattern; road: CanvasPattern } | null = null;
@@ -81,6 +82,7 @@ export class TrackView {
       else this.cells.set(key, [item]);
     }
     track.pointAt(0, this.startPoint);
+    this.detectionPoint = track.pointAt(track.length * ERS.detection, new TrackPoint());
     this.pitArea = track.pit ? this.areaOf(track.pit.entry - 60, track.pit.exit + 60, 380) : null;
     this.bridgeArea = track.bridge ? this.areaOf(track.bridge.over - track.bridge.half, track.bridge.over + track.bridge.half, 120) : null;
   }

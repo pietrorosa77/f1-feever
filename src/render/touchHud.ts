@@ -2,7 +2,7 @@ import { clamp } from '../core/math';
 import type { Rect, TouchInput, TouchLayout } from '../core/touch';
 import type { Car } from '../game/car';
 import { TYRES } from '../game/data';
-import { PIT_COLOR, BOOST_COLOR, DASH_HEIGHT, drawTyre, outlined, panel, text, textWidth, type HudState } from './hud';
+import { PIT_COLOR, BOOST_COLOR, DASH_HEIGHT, ERS_ACTIVE, PURPLE, drawTyre, outlined, panel, text, textWidth, type HudState } from './hud';
 
 /** What the controls are drawn from: where they are (in CSS pixels), how big a CSS pixel is on the canvas, and which fingers are down. */
 export interface TouchView {
@@ -96,11 +96,11 @@ function drawBrakeButton(ctx: CanvasRenderingContext2D, r: Rect, pressed: boolea
 
 /** The battery boost: a bolt over the word, and the charge left in the battery as a bar under it. */
 function drawBoostButton(ctx: CanvasRenderingContext2D, r: Rect, car: Car, pressed: boolean): void {
-  const hot = car.overtake ? '#d68cff' : BOOST_COLOR;
+  const hot = car.overtake ? PURPLE : BOOST_COLOR;
   body(ctx, r, pressed, false, hot);
   const cx = r.x + r.w / 2;
   const u = r.h;
-  ctx.fillStyle = pressed ? hot : 'rgba(255,255,255,0.85)';
+  ctx.fillStyle = car.boost > ERS_ACTIVE || car.overtake ? hot : 'rgba(255,255,255,0.85)';
   ctx.beginPath();
   ctx.moveTo(cx + u * 0.04, r.y + u * 0.12);
   ctx.lineTo(cx - u * 0.13, r.y + u * 0.38);
@@ -110,7 +110,7 @@ function drawBoostButton(ctx: CanvasRenderingContext2D, r: Rect, car: Car, press
   ctx.lineTo(cx + u * 0.02, r.y + u * 0.3);
   ctx.closePath();
   ctx.fill();
-  text(ctx, car.overtake ? 'OVERTAKE' : 'BOOST', cx, r.y + u * 0.74, u * (car.overtake ? 0.15 : 0.19), '#ffffff', 'center', '900');
+  text(ctx, car.overtake ? 'OVERTAKE' : 'BOOST', cx, r.y + u * 0.74, u * (car.overtake ? 0.15 : 0.19), hot, 'center', '900');
   ctx.fillStyle = 'rgba(255,255,255,0.18)';
   ctx.beginPath();
   ctx.roundRect(r.x + u * 0.16, r.y + u * 0.84, u * 0.68, u * 0.07, u * 0.035);

@@ -44,6 +44,7 @@ export type RaceEvent =
   | { type: 'impact'; x: number; y: number; car: number; strength: number; wall: boolean }
   | { type: 'lap'; car: number; lap: number; time: number; best: boolean; fastest: boolean }
   | { type: 'finish'; car: number; position: number }
+  | { type: 'overtake'; car: number }
   | { type: 'respawn'; car: number; x: number; y: number }
   | { type: 'pit'; car: number; stage: 'enter' | 'stop' | 'go' | 'leave' }
   /** A car went over oil, or a piece of a car, and spun; or lost the rear of a slick on a wet road. */
@@ -62,7 +63,7 @@ export interface HumanKeys {
   down: boolean;
   left: boolean;
   right: boolean;
-  /** The boost (Override) button is down. */
+  /** The electrical boost button is down. */
   boost: boolean;
   /** Analog steering from a game pad stick (-1 full left, 1 full right), or null to steer with the left and right keys. */
   stick: number | null;
@@ -88,6 +89,13 @@ export interface EngineFailurePlan {
   car: number;
   /** The fraction of the race this driver completes before the engine fails. */
   at: number;
+}
+
+interface DetectionCrossing {
+  car: Car;
+  lap: number;
+  time: number;
+  eligible: boolean;
 }
 
 export interface RaceConfig {
@@ -233,6 +241,8 @@ export class Race {
   readonly mandatoryStop: boolean;
   /** The laps of fuel (see `FUEL`) that the race needs at an ordinary pace, or that a car carries in a session. */
   readonly fuelNeed: number;
+  /** Distance along the centreline where the Overtake Mode gap is measured. */
+  readonly detectionS: number;
   /** The chequered flag has fallen on a qualifying session. */
   chequered = false;
 
@@ -251,9 +261,13 @@ export class Race {
   private pitCheck = 0;
   private readonly seed: number;
   private readonly engineFailure: { car: Car; at: number } | null;
+  /** Last forward crossing at the ERS detection point, by roster index. */
+  private readonly detections: (DetectionCrossing | undefined)[] = [];
+  private readonly crossings: DetectionCrossing[] = [];
 
   constructor(cfg: RaceConfig) {
     this.track = cfg.track;
+    this.detectionS = cfg.track.length * ERS.detection;
     this.kind = cfg.kind ?? 'race';
     this.sessionLength = cfg.sessionLength ?? QUALI_LENGTH;
     this.seed = cfg.seed;
@@ -480,10 +494,9 @@ export class Race {
       }
     }
     this.collide(dt);
-    this.updateTracking();
+    this.updateTracking(dt);
     this.updateEngineFailure();
     this.updateDraft(dt);
-    this.updateOvertake();
     this.updateTyres(dt);
     this.updateWrecks(dt);
     this.hazards.update(this, dt);
@@ -699,23 +712,55 @@ export class Race {
     }
   }
 
-  private updateTracking(): void {
+  private updateTracking(dt: number): void {
     const L = this.track.length;
+    const crossings = this.crossings;
     // Race order, so cars crossing the line within the same tick keep their on-track order.
     for (const car of this.order) {
       this.track.locate(car.x, car.y, car.seg, car.loc);
       car.seg = car.loc.seg;
       const s = car.loc.s;
-      const ds = s - car.lastS;
+      const last = car.lastS;
+      const ds = s - last;
       if (ds < -L / 2) {
         car.lap++;
         this.onLineCrossed(car);
       } else if (ds > L / 2) {
         car.lap--;
+        car.overtake = false;
+      } else if (last < this.detectionS && s >= this.detectionS) {
+        this.crossDetection(car, last, s, dt);
       }
       car.lastS = s;
       car.progress = car.lap * L + s;
     }
+    if (crossings.length) this.updateDetections();
+  }
+
+  private crossDetection(car: Car, last: number, s: number, dt: number): void {
+    const lap = car.lap;
+    if (this.kind !== 'race' || lap < 0 || lap >= this.laps - 1 || car.out !== null || car.finished || car.pitStage !== 'none' ||
+        this.detections[car.index]?.lap === lap) return;
+    // Cars that cross in the same tick still get the gap at the line, not their previous race order.
+    const time = this.time - dt * (s - this.detectionS) / (s - last);
+    this.crossings.push({ car, lap, time, eligible: false });
+  }
+
+  private updateDetections(): void {
+    const prior = this.detections;
+    this.crossings.sort((a, b) => a.time - b.time || a.car.position - b.car.position);
+    for (const crossing of this.crossings) {
+      const { car, lap, time } = crossing;
+      const marker = lap * this.track.length + this.detectionS;
+      crossing.eligible = prior.some((ahead) => {
+        if (!ahead || ahead.car === car || ahead.lap !== lap || ahead.car.progress < marker ||
+            ahead.car.finished || ahead.car.out !== null || ahead.car.pitStage !== 'none') return false;
+        const gap = time - ahead.time;
+        return gap >= 0 && gap <= ERS.gap;
+      });
+      prior[car.index] = crossing;
+    }
+    this.crossings.length = 0;
   }
 
   private onLineCrossed(car: Car): void {
@@ -729,6 +774,7 @@ export class Race {
     }
     // Cars keep circulating after the flag; those extra laps must not affect times.
     if (car.finished) return;
+    this.enableOvertake(car);
     if (car.lap >= 1) {
       const lapTime = this.time - car.lapStart;
       const best = lapTime < car.bestLap;
@@ -746,10 +792,17 @@ export class Race {
     }
   }
 
+  private enableOvertake(car: Car): void {
+    const detection = this.detections[car.index];
+    car.overtake = car.lap < this.laps && detection?.lap === car.lap - 1 && detection.eligible;
+    if (car.overtake) this.emit({ type: 'overtake', car: car.index });
+  }
+
   /** A car takes the flag: its time, the penalty if it has not made the stop, and its place in the order of the finish. */
   private finishCar(car: Car): void {
     car.finishPending = false;
     car.finished = true;
+    car.overtake = false;
     car.finishTime = this.time;
     // A Grand Prix needs a stop for tyres: whoever finishes without having made one has this much added to their time.
     if (this.mandatoryStop && car.pitStops === 0) {
@@ -765,23 +818,32 @@ export class Race {
   /** What the wings, the battery and the boost of a car do this step, from what the driver is asking for. */
   private updateSystems(car: Car, dt: number): void {
     const inp = car.input;
-    const free = car.pitStage === 'none' && car.spin <= 0;
+    const free = car.pitStage === 'none' && car.spin <= 0 && car.out === null;
     // The wings open on a straight with the throttle down, and close for the brakes and the corners; in the wet they stay closed.
     const open = free && this.wetness < 0.3 && car.speed > AERO.minSpeed && inp.throttle >= (car.aero > 0.5 ? AERO.stayThrottle : AERO.minThrottle) && inp.brake <= 0 && Math.abs(inp.steer) <= AERO.maxSteer;
     car.aero = moveToward(car.aero, open ? 1 : 0, dt / (open ? AERO.open : AERO.close));
 
     // The battery: deployed on the button, with the throttle down, and charged by the brakes and by coasting.
-    const wants = free && inp.boost && inp.brake <= 0 && inp.throttle > 0 && car.ers > 0.002;
-    car.boost = moveToward(car.boost, wants ? 1 : 0, dt / (wants ? ERS.rise : ERS.fall));
-    let rate = 0;
-    if (wants) {
-      rate = -ERS.drain * (car.overtake ? ERS.overtakeDrain : 1);
-    } else if (inp.brake > 0 && car.speed > 80 * PACE) {
+    const canDeploy = free && inp.brake <= 0 && inp.throttle > 0 && car.ers > 0;
+    if (canDeploy) {
+      car.boost = moveToward(car.boost, inp.boost ? 1 : 0, dt / (inp.boost ? ERS.rise : ERS.fall));
+      if (car.boost > 0) {
+        const fullCost = ERS.drain * dt;
+        car.boost = Math.min(car.boost, car.ers / fullCost);
+        car.ers = Math.max(0, car.ers - fullCost * car.boost);
+        return;
+      }
+    } else {
+      car.boost = 0;
+    }
+    let rate: number;
+    if (inp.brake > 0 && car.speed > 80 * PACE) {
       rate = ERS.regenBrake * inp.brake;
     } else if (inp.throttle <= 0 && inp.brake <= 0 && car.speed > 60 * PACE) {
       rate = ERS.regenCoast;
     } else {
-      rate = ERS.regenIdle;
+      // Don't oscillate between tiny bursts and trickle-charging if the button stays down after the battery runs flat.
+      rate = inp.boost && inp.throttle > 0 ? 0 : ERS.regenIdle;
     }
     car.ers = clamp(car.ers + rate * dt, 0, 1);
   }
@@ -810,27 +872,6 @@ export class Race {
         }
       }
       car.draft += (target - car.draft) * Math.min(1, 4 * dt);
-    }
-  }
-
-  /** The Override mode is on for a car within a second of the car in front of it in the race (not on the first lap: the pack is too close). */
-  private updateOvertake(): void {
-    const order = this.order;
-    for (let i = 0; i < order.length; i++) {
-      const car = order[i]!;
-      const ahead = i > 0 ? order[i - 1]! : null;
-      car.overtake =
-        this.kind === 'race' &&
-        !!ahead &&
-        car.lap >= 1 &&
-        !car.finished &&
-        !ahead.finished &&
-        car.out === null &&
-        ahead.out === null &&
-        car.pitStage === 'none' &&
-        ahead.pitStage === 'none' &&
-        car.speed > 120 * PACE &&
-        (ahead.progress - car.progress) / Math.max(180 * PACE, car.speed) < ERS.gap;
     }
   }
 
@@ -1187,6 +1228,8 @@ export class Race {
     car.invuln = 2.5;
     car.lastHitBy = -1;
     car.spin = 0;
+    car.overtake = false;
+    this.detections[car.index] = undefined;
     track.locate(car.x, car.y, -1, car.loc);
     car.seg = car.loc.seg;
     car.lastS = car.loc.s;

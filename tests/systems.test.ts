@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { TAU } from '../src/core/math';
+import type { Car } from '../src/game/car';
 import { buildCircuit } from '../src/game/circuit';
-import { AERO, CAR_MODEL, DEFAULT_SETUP, ERS, PACE, STOP_PENALTY, TYRES, TYRE_TEMP, WEATHERS, plannedStop, tempGrip, tyreForDistance } from '../src/game/data';
+import { AERO, CAR_MODEL, DEFAULT_SETUP, PACE, SIM_DT, STOP_PENALTY, TYRES, TYRE_TEMP, WEATHERS, plannedStop, tempGrip, tyreForDistance } from '../src/game/data';
+import type { Race } from '../src/game/race';
 import { DEFAULT_RACE, createQualifying, createRace } from '../src/game/session';
 import { TrackPoint } from '../src/game/track';
 import { alone, drive, event, makeRace, makeSession, run } from './helpers';
@@ -220,6 +222,16 @@ describe('active aerodynamics and the battery', () => {
     return { race, car: race.humans[0]!.car, keys };
   }
 
+  const point = new TrackPoint();
+  function passPoint(race: Race, car: Car, from: number, to: number, lap: number): void {
+    const p = race.track.pointAt(to, point);
+    car.place(p.x, p.y, p.angle);
+    car.seg = p.seg;
+    car.lastS = from;
+    car.lap = lap;
+    car.maxLap = lap;
+  }
+
   it('opens the wings on a straight in the dry, and gains top speed by it', () => {
     const { race, car } = straight();
     run(race, 1.6);
@@ -247,24 +259,25 @@ describe('active aerodynamics and the battery', () => {
   });
 
   it('gives a push when the battery is deployed, and spends the battery on it', () => {
-    const go = (boost: boolean): { speed: number; ers: number; travelled: number } => {
-      const race = makeRace('MNZ', { laps: 3 });
-      alone(race);
-      const keys = race.humans[0]!.keys;
-      keys.up = true;
-      keys.stick = 0;
-      run(race, 5);
-      const car = race.humans[0]!.car;
+    const go = (mode: 'off' | 'boost' | 'overtake') => {
+      const { race, car, keys } = straight();
       const from = car.progress;
-      keys.boost = boost;
+      car.overtake = mode === 'overtake';
+      keys.boost = mode !== 'off';
       run(race, 2.2);
       return { speed: car.speed, ers: car.ers, travelled: car.progress - from };
     };
-    const plain = go(false);
-    const pushed = go(true);
-    expect(pushed.speed).toBeGreaterThan(plain.speed * 1.04);
-    expect(pushed.travelled).toBeGreaterThan(plain.travelled * 1.02);
+    const plain = go('off');
+    const pushed = go('boost');
+    const overtake = go('overtake');
+    expect(pushed.speed).toBeGreaterThan(plain.speed * 1.02);
+    expect(pushed.speed).toBeLessThan(plain.speed * 1.1);
+    expect(pushed.travelled).toBeGreaterThan(plain.travelled * 1.015);
+    expect(overtake.speed).toBeGreaterThan(pushed.speed);
+    expect(overtake.speed).toBeLessThan(plain.speed * 1.15);
+    expect(overtake.travelled).toBeGreaterThan(pushed.travelled);
     expect(pushed.ers).toBeLessThan(plain.ers - 0.2);
+    expect(overtake.ers).toBeCloseTo(pushed.ers);
     expect(plain.ers).toBeGreaterThan(0.95);
   });
 
@@ -280,25 +293,75 @@ describe('active aerodynamics and the battery', () => {
     keys.down = false;
     keys.up = true;
     keys.boost = true;
+    run(race, 0.5, () => expect(car.boost).toBe(0));
+    expect(car.ers).toBe(0);
+    keys.boost = false;
     run(race, 0.5);
-    expect(car.boost).toBeLessThan(0.05);
+    expect(car.ers).toBeGreaterThan(0);
   });
 
-  it('turns the Override mode on for a car within a second of the car in front, from the second lap, and never otherwise', () => {
-    const race = makeRace('MNZ', { laps: 3 }, true);
-    let seen = 0;
-    let wrong = 0;
-    run(race, 120, () => {
-      for (const c of race.cars) {
-        if (!c.overtake) continue;
-        seen++;
-        // The order moves as the step goes on: a car that has just been passed may be a step late in giving the mode up.
-        const ahead = race.order[c.position - 2];
-        if (c.lap < 1 || !ahead || (ahead.progress - c.progress) / Math.max(180 * PACE, c.speed) > ERS.gap + 0.3) wrong++;
-      }
-    });
-    expect(seen).toBeGreaterThan(50);
-    expect(wrong / seen).toBeLessThan(0.1);
+  it.each([0.75, 1.25])('uses the %.2fs gap at the line to decide Overtake Mode on the next lap only', (gap) => {
+    const race = makeRace('MNZ', { laps: 3 });
+    alone(race);
+    run(race, 7);
+    const me = race.humans[0]!.car;
+    const ahead = race.cars.find((car) => car !== me)!;
+    ahead.pitStage = 'none';
+    const put = (car: Car, from: number, to: number, lap: number) => passPoint(race, car, from, to, lap);
+    const d = race.detectionS;
+    const L = race.track.length;
+    put(ahead, d - 4, d + 130, 0);
+    race.step();
+    // The actual time at which the cars pass the same point matters, not their current separation.
+    race.time += gap - SIM_DT;
+    put(me, d - 4, d + 15, 0);
+    race.step();
+    expect(me.overtake).toBe(false);
+
+    // Fall away before the flag; the time gap at detection is retained.
+    put(ahead, 5000, 5000, 1);
+    put(me, L - 4, 4, 0);
+    race.step();
+    expect(me.lap).toBe(1);
+    expect(me.overtake).toBe(gap < 1);
+    race.step();
+    expect(me.overtake).toBe(gap < 1);
+
+    // No valid crossing ahead on this lap, so the next one does not grant Overtake Mode.
+    put(me, d - 4, d + 4, 1);
+    race.step();
+    expect(me.overtake).toBe(gap < 1);
+    put(me, L - 4, 4, 1);
+    race.step();
+    expect(me.lap).toBe(2);
+    expect(me.overtake).toBe(false);
+  });
+
+  it.each([
+    { session: false, pitting: false, enabled: true },
+    { session: false, pitting: true, enabled: false },
+    { session: true, pitting: false, enabled: false },
+  ])('handles same-tick detections with session=$session and pitting=$pitting', ({ session, pitting, enabled }) => {
+    const race = session ? makeSession('MNZ') : makeRace('MNZ', { laps: 3 });
+    alone(race);
+    if (!session) run(race, 7);
+    const me = race.humans[0]!.car;
+    const ahead = race.cars.find((car) => car !== me)!;
+    me.pitStage = 'none';
+    ahead.pitStage = pitting ? 'garage' : 'none';
+    const d = race.detectionS;
+    passPoint(race, me, d - 8, d + 2, 0);
+    passPoint(race, ahead, d - 2, d + 10, 0);
+    const place = race.track.pointAt(d + 10, point);
+    ahead.x += place.nx * 180;
+    ahead.y += place.ny * 180;
+    // The trailing car is processed first this tick; the crossing times, not iteration order, decide.
+    race.order = [me, ahead, ...race.order.filter((car) => car !== me && car !== ahead)];
+    race.step();
+    expect(me.overtake).toBe(false);
+    passPoint(race, me, race.track.length - 4, 4, 0);
+    race.step();
+    expect(me.overtake).toBe(enabled);
   });
 
   it('lets a car in the wake of another go faster, and only one that is close behind it', () => {

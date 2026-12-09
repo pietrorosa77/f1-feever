@@ -336,12 +336,11 @@ export const AERO = {
   maxSteer: 0.3,
 } as const;
 
-/* -------------------------------------------------- the battery and Override */
+/* -------------------------------------------------- electrical deployment */
 
 /**
- * The electric side of the 2026 cars. The battery is topped up by braking and by coasting, and spent by deploying it for more power
- * (the boost). Within a second of the car in front, the Override (overtake) mode is on: the same deployment gives a lot more power
- * for the same energy, which is what makes a pass possible.
+ * The battery is topped up by braking and coasting and spent on boost. Overtake Mode grants a little more deployment for the
+ * lap after a driver reaches the detection point within `gap` seconds of the car in front.
  */
 export const ERS = {
   /** The share of a full battery a second of boost uses. */
@@ -351,16 +350,16 @@ export const ERS = {
   regenCoast: 0.06,
   regenIdle: 0.012,
   /** What deploying gives a car, as a share more acceleration and top speed. */
-  accel: 0.55,
-  top: 0.06,
-  /** The same in Override mode (within `gap` seconds of the car ahead), which also uses the battery more slowly. */
-  overtakeAccel: 0.95,
-  overtakeTop: 0.11,
-  overtakeDrain: 0.65,
+  accel: 0.22,
+  top: 0.025,
+  overtakeAccel: 0.36,
+  overtakeTop: 0.045,
   gap: 1,
+  /** Fraction of each lap where the timing check is made. */
+  detection: 0.9,
   /** Seconds the push takes to build up when the button is pressed, and to die away when it is let go. */
-  rise: 0.18,
-  fall: 0.35,
+  rise: 0.3,
+  fall: 0.25,
 } as const;
 
 /** The slipstream: a car close behind another one, in its wake, is pulled along by it. Distances are in lengths of a car. */
@@ -377,7 +376,7 @@ export const DRAFT = {
 /* ------------------------------------------------------------------ weather */
 
 /** Scale the circuit's wet-start odds and the dry-start shower odds in AUTO. */
-export const AUTO_RAIN_SCALE = 0.25;
+export const AUTO_RAIN_SCALE = 0.3;
 
 export const WEATHERS: Record<Weather, { name: string; roadGrip: number; offroadGrip: number; brake: number }> = {
   dry: { name: 'DRY', roadGrip: 1, offroadGrip: 1, brake: 1 },
@@ -467,7 +466,10 @@ export const BREAK = {
 } as const;
 
 /** If a season gets its one engine failure, it happens between these fractions of the chosen driver's race. */
-export const ENGINE_FAILURE = { seasonChance: 0.2, from: 0.15, to: 0.9 } as const;
+export const ENGINE_FAILURE = { seasonChance: 0.3, from: 0.15, to: 0.9 } as const;
+
+/** Career engines lose performance over a season; wear alone doesn't add any random DNFs. */
+export const ENGINE_POOL = { allowance: 4, wearPerRace: 0.14, speedLoss: 0.035, accelLoss: 0.08 } as const;
 
 /* -------------------------------------------------------------- difficulty */
 

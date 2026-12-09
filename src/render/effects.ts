@@ -416,7 +416,7 @@ export class Effects {
 
   /**
    * The wake behind each fast car: a faint line behind each tip of its rear wing, like the vortices the wing leaves in the air. It is
-   * brighter the faster the car goes, and blue (violet in Override) while the car deploys its battery.
+   * brighter the faster the car goes, and blue (violet in Overtake Mode) while the car deploys its battery.
    */
   drawWakes(ctx: CanvasRenderingContext2D, view: ViewRect, race: Race): void {
     const m = 120;

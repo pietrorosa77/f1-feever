@@ -1,7 +1,8 @@
 import { Rng, hashInts } from '../core/rng';
 import type { AIProfile, CarSetup } from './car';
 import type { Event } from './calendar';
-import { AUTO_RAIN_SCALE, DEFAULT_SETUP, DIFFICULTY_ORDER, LAP_CHOICES, SHOWER, type Difficulty, type Setup, type TyreId, type Weather } from './data';
+import { AUTO_RAIN_SCALE, DEFAULT_SETUP, DIFFICULTY_ORDER, ENGINE_POOL, LAP_CHOICES, SHOWER, type Difficulty, type Setup, type TyreId, type Weather } from './data';
+import type { EngineRound } from './engines';
 import { Race, type EngineFailurePlan } from './race';
 import { GRID, entryFor, type Entry } from './roster';
 import type { Track } from './track';
@@ -93,10 +94,13 @@ export function pace(e: Entry): number {
 }
 
 /** From pole to the back: the quickest first, with a little luck, as a qualifying session would have it. */
-export function gridOrder(seed: number, wet: boolean): number[] {
+export function gridOrder(seed: number, wet: boolean, engines?: EngineRound): number[] {
   const rng = new Rng(hashInts(seed, 0x9a1d));
   const luck = wet ? 0.24 : 0.14;
-  return GRID.map((e) => ({ slot: e.slot, score: pace(e) + (rng.next() - 0.5) * 2 * luck }))
+  return GRID.map((e) => {
+    const wear = engines ? engines[e.slot]!.wear : 0;
+    return { slot: e.slot, score: pace(e) * (1 - ENGINE_POOL.speedLoss * wear) + (rng.next() - 0.5) * 2 * luck };
+  })
     .sort((a, b) => b.score - a.score)
     .map((p) => p.slot);
 }
@@ -110,12 +114,13 @@ export interface RaceOptions {
   /** Whether oil is left on the road now and then (on unless this says otherwise). */
   spills?: boolean;
   engineFailure?: EngineFailurePlan | null;
+  engines?: EngineRound;
 }
 
 const rivalSetup = (index: number, tyre: TyreId): Setup => ({ tyre, wing: index % 3, spring: (index * 5) % 3, fuel: 1 });
 
 /** The cars of a race or a session: the person's, and a computer driver for every other seat. */
-function carSetups(settings: RaceSettings, conditions: Conditions, seed: number, attract: boolean): CarSetup[] {
+function carSetups(settings: RaceSettings, conditions: Conditions, seed: number, attract: boolean, engines?: EngineRound): CarSetup[] {
   const mine = entryFor(settings.driver);
   const rng = new Rng(hashInts(seed, 0xca75));
   const dry: TyreId[] = ['medium', 'soft', 'hard'];
@@ -125,14 +130,14 @@ function carSetups(settings: RaceSettings, conditions: Conditions, seed: number,
     const ai: AIProfile = { skill, aggression: 0.5 + 0.5 * skill, laneBias: (rng.next() - 0.5) * 1.1, speedMul: 0.93 + 0.07 * skill };
     // The people choose their own tyres; the computer drivers choose what suits the weather.
     const tyre: TyreId = conditions.weather === 'rain' ? 'wet' : dry[(e.slot + (seed % 3)) % 3]!;
-    return { index: e.slot, entry: e, setup: human ? { ...settings.setup } : rivalSetup(e.slot, tyre), human, ai };
+    return { index: e.slot, entry: e, setup: human ? { ...settings.setup } : rivalSetup(e.slot, tyre), human, ai, engineWear: engines ? engines[e.slot]!.wear : undefined };
   });
 }
 
 /** Everything a race needs from what was chosen: the cars, the grid, the weather. */
 export function createRace(track: Track, settings: RaceSettings, conditions: Conditions, seed: number, opts: RaceOptions = {}): Race {
-  const setups = carSetups(settings, conditions, seed, opts.attract ?? false);
-  const grid = opts.grid ? [...opts.grid] : gridOrder(seed, conditions.weather === 'rain');
+  const setups = carSetups(settings, conditions, seed, opts.attract ?? false, opts.engines);
+  const grid = opts.grid ? [...opts.grid] : gridOrder(seed, conditions.weather === 'rain', opts.engines);
   return new Race({
     track, laps: settings.laps, setups, grid, seed, difficulty: settings.difficulty, weather: conditions.weather,
     shower: conditions.shower, assist: opts.assist ?? false, spills: opts.spills, engineFailure: opts.engineFailure,
@@ -140,8 +145,8 @@ export function createRace(track: Track, settings: RaceSettings, conditions: Con
 }
 
 /** The qualifying session before a race: every car in its box in the pit lane, a few minutes to set a lap, and the grid of the race is the result. */
-export function createQualifying(track: Track, settings: RaceSettings, conditions: Conditions, seed: number, opts: { assist?: boolean; length?: number } = {}): Race {
-  const setups = carSetups(settings, conditions, seed, false);
+export function createQualifying(track: Track, settings: RaceSettings, conditions: Conditions, seed: number, opts: { assist?: boolean; length?: number; engines?: EngineRound } = {}): Race {
+  const setups = carSetups(settings, conditions, seed, false, opts.engines);
   return new Race({
     track,
     laps: settings.laps,

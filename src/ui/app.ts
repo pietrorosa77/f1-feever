@@ -12,6 +12,7 @@ import { buildCircuit } from '../game/circuit';
 import { completeOffseason, newCareer, planOffseason, playerSeat, type Career, type CareerPilot, type Choice, type Plan, type Report, type Standings } from '../game/career';
 import { engineFailureFor, newSeason, nextRound as seasonRound, recordRound, seasonOver, standingsOf, type Season } from '../game/championship';
 import type { Setup, TyreId } from '../game/data';
+import { defaultEngine, engineChoices, engineGrid, planEngines, type EngineRound } from '../game/engines';
 import type { EngineFailurePlan, Race } from '../game/race';
 import { recordOf, submitLap, type RecordBook, type RecordKind } from '../game/records';
 import { GRID, TEAMS, applyRoster, resetRoster } from '../game/roster';
@@ -47,6 +48,7 @@ interface Current {
   conditions: Conditions;
   seed: number;
   engineFailure: EngineFailurePlan | null;
+  engines?: EngineRound;
   /** The round of the championship (from 0), or null in a quick race. */
   round: number | null;
   /** The index of the circuit of a quick race. */
@@ -611,15 +613,18 @@ export class App implements AppApi {
     this.mount(createPaddockScreen(this));
   }
 
-  beginRound(): void {
+  beginRound(engine?: number): void {
     const info = this.nextRound();
     if (!info || !this.champion) return;
+    const { seed, engines } = this.champion;
+    const driver = info.settings.driver;
     this.current = {
       event: info.event,
       settings: { ...info.settings, setup: { ...info.settings.setup } },
       conditions: info.conditions,
-      seed: roundSeed(this.champion.seed, info.round),
-      engineFailure: engineFailureFor(this.champion.seed, info.round),
+      seed: roundSeed(seed, info.round),
+      engineFailure: engineFailureFor(seed, info.round),
+      engines: planEngines(engines, driver, engine ?? defaultEngine(engineChoices(engines, driver)).number, seed, info.round),
       round: info.round,
       circuit: -1,
       grid: null,
@@ -662,8 +667,7 @@ export class App implements AppApi {
     if (c.settings.qualifying === 'full') {
       this.startRace();
     } else {
-      c.grid = gridOrder(c.seed, c.conditions.weather === 'rain');
-      const entries = c.grid.map((car, i) => {
+      const entries = gridOrder(c.seed, c.conditions.weather === 'rain', c.engines).map((car, i) => {
         const { driver, team } = GRID[car]!;
         return { car, position: i + 1, fullName: driver.name, team: team.name, color: team.livery.primary };
       });
@@ -672,10 +676,12 @@ export class App implements AppApi {
   }
 
   private showGrid(c: Current, entries: GridData['entries'], qualifying?: GridData['qualifying']): void {
+    const order = entries.map(({ car }) => car);
+    c.grid = c.engines ? engineGrid(order, c.engines) : order;
     this.mode = 'results';
     if (this.view) this.view.paused = true;
     this.backdrop(true);
-    this.mount(createGridScreen(this, { entries, event: c.event, driver: c.settings.driver, weather: c.conditions.weather, tyre: c.settings.setup.tyre, qualifying }));
+    this.mount(createGridScreen(this, { entries, grid: c.grid, engines: c.engines, event: c.event, driver: c.settings.driver, weather: c.conditions.weather, tyre: c.settings.setup.tyre, qualifying }));
     this.music('menu');
   }
 
@@ -690,8 +696,8 @@ export class App implements AppApi {
     this.disposeView();
     const session = c.settings.qualifying === 'full' && !c.grid;
     const race = session
-      ? createQualifying(track, c.settings, c.conditions, c.seed, { assist: this.cfg.aids })
-      : createRace(track, c.settings, c.conditions, c.seed, { assist: this.cfg.aids, grid: c.grid ?? undefined, engineFailure: c.engineFailure });
+      ? createQualifying(track, c.settings, c.conditions, c.seed, { assist: this.cfg.aids, engines: c.engines })
+      : createRace(track, c.settings, c.conditions, c.seed, { assist: this.cfg.aids, grid: c.grid ?? undefined, engineFailure: c.engineFailure, engines: c.engines });
     this.night = c.conditions.night;
     const kind: RecordKind = session ? 'quali' : 'race';
     this.view = new RaceView(race, {
@@ -761,7 +767,6 @@ export class App implements AppApi {
     if (!view || !c) return;
     const race = view.race;
     const entries = race.qualifyingResults();
-    c.grid = entries.map((r) => r.car);
     const record = this.collectRecords(race, c, 'quali');
     this.raceEnded = false;
     this.showGrid(c, entries, { length: race.sessionLength, record });
@@ -779,10 +784,22 @@ export class App implements AppApi {
     this.backdrop(true);
     let season: Season | null = null;
     if (c.round !== null && this.champion) {
+      const race = view.race;
       const order = results.map((r) => GRID[r.car]!.driver.code);
       const fastest = results.find((r) => r.fastestLap) ?? results[0]!;
       const out = results.filter((r) => r.out).map((r) => GRID[r.car]!.driver.code);
-      this.champion = recordRound(this.champion, { order, fastest: GRID[fastest.car]!.driver.code, weather: c.conditions.weather, night: c.conditions.night, out });
+      this.champion = recordRound(
+        this.champion,
+        { order, fastest: GRID[fastest.car]!.driver.code, weather: c.conditions.weather, night: c.conditions.night, out },
+        c.engines && {
+          choices: c.engines,
+          runs: race.cars.map((car) => ({
+            car: car.index,
+            distance: (car.out === null ? car.progress : car.retiredProgress) / race.distance,
+            failed: car.out === 'engine',
+          })),
+        },
+      );
       this.persist();
       season = this.champion;
     }

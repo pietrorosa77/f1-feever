@@ -2,7 +2,8 @@ import type { Action } from '../core/input';
 import { kmLabel } from '../game/calendar';
 import { buildCircuit } from '../game/circuit';
 import { ROUNDS } from '../game/championship';
-import { FUEL_BLURBS, FUEL_LEVELS, SPRING_BLURBS, SPRING_LEVELS, TYRES, TYRE_ORDER, WING_BLURBS, WING_LEVELS } from '../game/data';
+import { ENGINE_POOL, FUEL_BLURBS, FUEL_LEVELS, SPRING_BLURBS, SPRING_LEVELS, TYRES, TYRE_ORDER, WING_BLURBS, WING_LEVELS } from '../game/data';
+import { defaultEngine, engineChoices } from '../game/engines';
 import { RETIRE_AGE, entryFor } from '../game/roster';
 import { drawTrackPreview } from '../render/preview';
 import { carPreviewUrl, helmetUrl, lookOf } from '../render/sprites';
@@ -18,7 +19,7 @@ const wrap = (v: number, dir: number, n: number): number => (((v + dir) % n) + n
 
 /**
  * The paddock before a Grand Prix of the championship: the circuit and the forecast, and what the pit wall can still change (the
- * tyres to start on, the wings, the suspension) before the lights.
+ * tyres to start on, the engine, the wings, the suspension) before the lights.
  */
 export function createPaddockScreen(app: AppApi): Screen {
   const info = app.nextRound()!;
@@ -26,6 +27,9 @@ export function createPaddockScreen(app: AppApi): Screen {
   let { conditions } = info;
   const entry = entryFor(info.settings.driver);
   const setup = { ...info.settings.setup };
+  const pools = app.season()!.engines;
+  const engines = engineChoices(pools, entry.driver.code);
+  let engineIx = engines.indexOf(defaultEngine(engines));
   const menu = new Menu((k) => app.sfx(k));
 
   const canvas = h('canvas', { class: 'track-preview', width: 360, height: 200 });
@@ -120,6 +124,30 @@ export function createPaddockScreen(app: AppApi): Screen {
       app.sfx('move');
     },
   );
+  const engineSel = selector(
+    'ENGINE',
+    () => {
+      const engine = engines[engineIx]!;
+      const state = engine.isNew ? 'FRESH' : `${Math.round(engine.wear * 100)}% WORN`;
+      return [
+        h('strong', null, `#${engine.number} ${state}`),
+        engine.penalty ? h('span', { class: 'tag pen' }, `${engine.penalty}-PLACE GRID DROP`)
+          : h('small', null, engine.isNew ? 'introduce a new engine' : 'reuse without penalty'),
+      ];
+    },
+    (dir) => {
+      engineIx = wrap(engineIx, dir, engines.length);
+      engineSel.refresh();
+      app.sfx('move');
+    },
+  );
+  const usedEngines = pools[entry.driver.code] ?? [];
+  const garage = h(
+    'div',
+    { class: 'forecast' },
+    h('span', { class: 'pill-tag' }, `ENGINES USED: ${usedEngines.length} / ${ENGINE_POOL.allowance} ALLOWED`),
+    ...usedEngines.map((engine, i) => h('span', { class: 'pill-tag' }, `#${i + 1} ${engine.failed ? 'FAILED' : `${Math.round(engine.wear * 100)}% WORN`}`)),
+  );
   refreshCar();
 
   const nextRow = (): void => {
@@ -145,13 +173,14 @@ export function createPaddockScreen(app: AppApi): Screen {
   menu.add({ el: wingSel.el, ...arrows(wingSel) });
   menu.add({ el: springSel.el, ...arrows(springSel) });
   menu.add({ el: fuelSel.el, ...arrows(fuelSel) });
+  menu.add({ el: engineSel.el, ...arrows(engineSel) });
   const startBtn = h('button', { class: 'btn big primary', type: 'button' }, info.settings.qualifying === 'full' ? 'GO TO QUALIFYING' : 'GO TO STARTING GRID');
   const backBtn = h('button', { class: 'btn', type: 'button' }, 'QUIT TO MENU');
   menu.add({
     el: startBtn,
     onActivate: () => {
       app.sfx('select');
-      app.beginRound();
+      app.beginRound(engines[engineIx]!.number);
     },
   });
   const quit = (): void => {
@@ -179,7 +208,7 @@ export function createPaddockScreen(app: AppApi): Screen {
           preview,
           car,
         ),
-        h('div', { class: 'rows' }, weatherSel.el, tyreSel.el, wingSel.el, springSel.el, fuelSel.el, h('div', { class: 'actions' }, startBtn, backBtn)),
+        h('div', { class: 'rows' }, weatherSel.el, tyreSel.el, wingSel.el, springSel.el, fuelSel.el, engineSel.el, garage, h('div', { class: 'actions' }, startBtn, backBtn)),
       ),
       h('p', { class: 'hint kbd' }, '↑ ↓ select   ·   ← → change   ·   ENTER confirm'),
     ),

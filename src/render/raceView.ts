@@ -6,7 +6,6 @@ import { PACE, SIM_DT, TYRES, TYRE_ORDER } from '../game/data';
 import type { Race, RaceEvent } from '../game/race';
 import type { LapRecord } from '../game/records';
 import { TrackPoint } from '../game/track';
-import { drawBoostFlame } from './boostFlame';
 import { Effects, drawRainOverlay, drawSpeedVignette } from './effects';
 import { PIT_COLOR, PURPLE, WHY_OUT, drawHud, formatLap, ordinal, type Banner, type FeedItem, type HudKeys, type HudState } from './hud';
 import { viewScale } from './layout';
@@ -30,8 +29,6 @@ const ZOOM_NEAR = 1.0;
 const ZOOM_FAR = 0.5;
 /** The share of the top speed at which the camera is as far out as it goes. */
 const ZOOM_FULL_AT = 0.82;
-/** The battery deployed pulls the camera back a little further, as a punch of speed. */
-const BOOST_ZOOM = 0.07;
 /** How far ahead of the car the camera looks, in seconds of travel, and the most it may (a share of half the view): a fast car sees what is coming. */
 const CAMERA_LEAD = 0.55;
 const LEAD_SHARE = 0.56;
@@ -301,7 +298,7 @@ export class RaceView {
     const limitY = halfH > 50 ? halfH * LEAD_SHARE : Infinity;
     const tx = p.x + clamp(f.vx * CAMERA_LEAD, -limitX, limitX);
     const ty = p.y + clamp(f.vy * CAMERA_LEAD, -limitY, limitY);
-    const zoomTarget = lerp(ZOOM_NEAR, ZOOM_FAR, clamp(f.speed / (f.base.topSpeed * ZOOM_FULL_AT), 0, 1)) * (1 - BOOST_ZOOM * f.boost);
+    const zoomTarget = lerp(ZOOM_NEAR, ZOOM_FAR, clamp(f.speed / (f.base.topSpeed * ZOOM_FULL_AT), 0, 1));
     if (!cam.ready) this.snapCamera();
     const k = 1 - Math.exp(-6 * dt);
     cam.x += (tx - cam.x) * k;
@@ -368,9 +365,9 @@ export class RaceView {
     // The air rushing by: nothing under a third of the top speed, and more and more of it as the car goes flat out.
     a.setWind(race.phase === 'running' && f.pitStage === 'none' ? clamp((f.speed / f.base.topSpeed - 0.33) / 0.67, 0, 1) : 0);
 
-    // The whoosh of the battery being deployed, as the boost begins.
+    // A quiet electrical cue as deployment begins.
     const boosting = f.boost > 0.3 && f.pitStage === 'none';
-    if (boosting && !this.boostOn) a.play('boost', { volume: f.overtake ? 0.9 : 0.6 });
+    if (boosting && !this.boostOn) a.play('boost', { volume: 0.5 });
     this.boostOn = boosting;
 
     // The wheel guns of the stop.
@@ -459,6 +456,9 @@ export class RaceView {
       }
       case 'respawn':
         if (cars[e.car] === this.follow) this.say('BACK ON THE ROAD', '#ffffff', 2);
+        break;
+      case 'overtake':
+        if (cars[e.car] === this.follow && this.follow.human) this.say('OVERTAKE AVAILABLE THIS LAP', PURPLE, 3.4);
         break;
       case 'lap': {
         const car = cars[e.car]!;
@@ -817,8 +817,6 @@ export class RaceView {
     ctx.rotate(a);
     const look = this.looks[car.index]!;
     if (car.invuln > 0 && Math.floor(this.time * 12) % 2 === 0) ctx.globalAlpha = 0.45;
-    // The flame of the battery boost goes under the car, so that the tail hides its root.
-    if (car.boost > 0.12 && car.pitStage === 'none') drawBoostFlame(ctx, car.spec.length, car.boost, car.overtake);
     drawCarSprite(ctx, look, car.steerVis, TYRES[car.tyre].color, undefined, car.lostWheel);
     if (car.aero > 0.04) this.drawWings(ctx, car);
     this.drawRearLights(ctx, car);

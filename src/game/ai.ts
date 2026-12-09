@@ -157,7 +157,7 @@ export class AIDriver {
 
   /**
    * Whether the battery is deployed: only on a straight with the throttle down. On a timed lap of a session everything is spent; in a
-   * race it is for attacking (the Override mode is on, within a second of the car in front), for defending against a car right behind,
+   * race it is for attacking (Overtake Mode is available), for defending against a car right behind,
    * and for not letting a full battery go to waste.
    */
   private wantsBoost(throttle: number, brake: number, err: number): boolean {
